@@ -10,9 +10,15 @@ Own bootloader · own shell · no GRUB · no Linux underneath
 ![Language](https://img.shields.io/badge/language-C%20%2B%20ASM-orange)
 [![License](https://img.shields.io/badge/license-GPL--3.0-lightgrey)](LICENSE)
 
-<img src="assets/aboltb/img/Screenshot%202026-12-17%20044246.png" alt="VotkaOS shell running cat readme.txt" width="720">
+<img src="assets/aboltb/img/Screenshot%202026-12-17%20093149.png" alt="VotkaOS 0.3 shell after first-boot setup" width="720">
 
 </div>
+
+## What’s new in VotkaOS 0.3
+
+- Installs itself on an empty IDE hard disk, and saves files automatically.
+- First-boot setup: user name, computer name, password and time zone.
+- New commands: `install`, `sync`, `passwd`, `timezone`.
 
 ## Features
 
