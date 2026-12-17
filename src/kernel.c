@@ -8,6 +8,7 @@ typedef unsigned int u32;
 
 static inline u8 inb(u16 p) { u8 r; __asm__ volatile("inb %1,%0" : "=a"(r) : "Nd"(p)); return r; }
 static inline void outb(u16 p, u8 v) { __asm__ volatile("outb %0,%1" :: "a"(v), "Nd"(p)); }
+static inline u16 inw(u16 p) { u16 r; __asm__ volatile("inw %1,%0" : "=a"(r) : "Nd"(p)); return r; }
 static inline void outw(u16 p, u16 v) { __asm__ volatile("outw %0,%1" :: "a"(v), "Nd"(p)); }
 
 /* ---------- strings ---------- */
@@ -83,12 +84,29 @@ static void err(const char *cmd, const char *what, const char *msg) {
 static u8 cmos(u8 r) { outb(0x70, r); return inb(0x71); }
 static int bcd(u8 v) { return (v & 15) + (v >> 4) * 10; }
 struct tm { int s, m, h, day, mon, year; };
-static void now(struct tm *t) {
+static void rawnow(struct tm *t) {
     while (cmos(0x0A) & 0x80) ;
     t->s = bcd(cmos(0)); t->m = bcd(cmos(2)); t->h = bcd(cmos(4) & 0x7F);
     t->day = bcd(cmos(7)); t->mon = bcd(cmos(8)); t->year = 2000 + bcd(cmos(9));
 }
-static int daysec(void) { struct tm t; now(&t); return t.h * 3600 + t.m * 60 + t.s; }
+static int tzmin;                       /* offset added to the hardware clock, in minutes */
+static int mdays(int y, int m) {
+    static const int d[] = {31,28,31,30,31,30,31,31,30,31,30,31};
+    return d[(m + 11) % 12] + (m == 2 && y % 4 == 0);
+}
+static void now(struct tm *t) {
+    rawnow(t);
+    int m = t->h * 60 + t->m + tzmin;
+    if (m < 0) {
+        m += 1440;
+        if (--t->day < 1) { if (--t->mon < 1) { t->mon = 12; t->year--; } t->day = mdays(t->year, t->mon); }
+    } else if (m >= 1440) {
+        m -= 1440;
+        if (++t->day > mdays(t->year, t->mon)) { t->day = 1; if (++t->mon > 12) { t->mon = 1; t->year++; } }
+    }
+    t->h = m / 60; t->m = m % 60;
+}
+static int daysec(void) { struct tm t; rawnow(&t); return t.h * 3600 + t.m * 60 + t.s; }
 static int boot_sec;
 
 /* ---------- keyboard ---------- */
@@ -132,7 +150,16 @@ static int getkey(void) {
 #define NAMEN 32
 #define DATAN 4096
 struct node { char name[NAMEN]; int parent, dir, used, mode, size; struct tm mtime; char data[DATAN]; };
-static struct node fs[MAXN];
+#define FSSEC ((sizeof(struct node) * MAXN + 511) / 512)
+static u8 fsmem[FSSEC * 512] __attribute__((aligned(4)));
+static struct node *const fs = (struct node *)fsmem;
+
+#define MAGIC 0x314B5456u   /* "VTK1" */
+static union {
+    struct { u32 magic; char user[16], host[16]; int tz, utc; u32 pass; } c;
+    u8 raw[512];
+} conf;
+#define cfg conf.c
 static int cwd, oldcwd;
 
 static int mknode(const char *name, int parent, int dir) {
@@ -154,7 +181,7 @@ static int child(int dir, const char *name) {
 static int resolve(const char *path) {
     if (!*path) return -1;
     int cur = (*path == '/') ? 0 : cwd;
-    if (*path == '~') { cur = child(0, "home"); path++; if (cur < 0) return -1; }
+    if (*path == '~') { cur = child(0, "home"); if (cur >= 0) cur = child(cur, cfg.user); path++; if (cur < 0) return -1; }
     while (*path) {
         while (*path == '/') path++;
         if (!*path) break;
@@ -229,11 +256,174 @@ static int list(int dir, int *out) {
     return n;
 }
 
+/* ---------- hard disk (ATA PIO, primary master) ---------- */
+#define FS_LBA 2048
+static u32 disk_sectors;
+static int installed;
+static u8 shadow[FSSEC * 512], confshadow[512];
+
+static int ata_wait(int drq) {
+    for (int i = 0; i < 10000000; i++) {
+        u8 st = inb(0x1F7);
+        if (st & 0x80) continue;
+        if (st & 0x21) return 0;
+        if (!drq || (st & 8)) return 1;
+    }
+    return 0;
+}
+static void ata_detect(void) {
+    u16 id[256];
+    outb(0x1F6, 0xA0);
+    for (int p = 0x1F2; p <= 0x1F5; p++) outb(p, 0);
+    outb(0x1F7, 0xEC);
+    u8 st = inb(0x1F7);
+    if (st == 0 || st == 0xFF) return;
+    for (int i = 0; i < 1000000 && (inb(0x1F7) & 0x80); i++) ;
+    if (inb(0x1F4) || inb(0x1F5) || !ata_wait(1)) return;
+    for (int i = 0; i < 256; i++) id[i] = inw(0x1F0);
+    disk_sectors = id[60] | (u32)id[61] << 16;
+}
+static int ata_rw(u32 lba, u8 *buf, int wr) {
+    if (!ata_wait(0)) return 0;
+    outb(0x1F6, 0xE0 | (lba >> 24 & 15)); outb(0x1F2, 1);
+    outb(0x1F3, lba); outb(0x1F4, lba >> 8); outb(0x1F5, lba >> 16);
+    outb(0x1F7, wr ? 0x30 : 0x20);
+    for (int i = 0; i < 4; i++) inb(0x3F6);
+    if (!ata_wait(1)) return 0;
+    for (int i = 0; i < 256; i++) {
+        if (wr) outw(0x1F0, buf[2*i] | buf[2*i+1] << 8);
+        else { u16 v = inw(0x1F0); buf[2*i] = v; buf[2*i+1] = v >> 8; }
+    }
+    if (wr) { outb(0x1F7, 0xE7); return ata_wait(0); }
+    return 1;
+}
+/* write only the sectors that changed since the last save */
+static int put_sector(u32 lba, const u8 *now_, u8 *old, int force) {
+    int i = 0; while (i < 512 && now_[i] == old[i]) i++;
+    if (i == 512 && !force) return 1;
+    if (!ata_rw(lba, (u8 *)now_, 1)) return 0;
+    memcpy(old, now_, 512); return 1;
+}
+static int save(int force) {
+    for (u32 i = 0; i < FSSEC; i++)
+        if (!put_sector(FS_LBA + 1 + i, fsmem + i * 512, shadow + i * 512, force)) return 0;
+    return put_sector(FS_LBA, conf.raw, confshadow, force);   /* superblock last */
+}
+static void sync_(void) { if (installed && !save(0)) err("disk", 0, "write failed, changes not saved"); }
+static int load(void) {
+    static u8 sb[512];
+    if (disk_sectors < 8192 || !ata_rw(FS_LBA, sb, 0) || *(u32 *)sb != MAGIC) return 0;
+    for (u32 i = 0; i < FSSEC; i++) if (!ata_rw(FS_LBA + 1 + i, fsmem + i * 512, 0)) return 0;
+    memcpy(conf.raw, sb, 512); memcpy(confshadow, sb, 512); memcpy(shadow, fsmem, sizeof shadow);
+    return 1;
+}
+
+/* ---------- setup ---------- */
+static int getkey(void);
+static void ask(const char *q, char *out, int max, int hide) {
+    int n = 0;
+    print(q);
+    for (;;) {
+        int k = getkey();
+        if (k == '\n') break;
+        if (k == '\b') {
+            if (n) { n--; if (cx) cx--; else { cx = W - 1; cy--; } cell(cx, cy, ' ', color); cursor(); }
+        } else if (k >= ' ' && k < 127 && n < max - 1) { out[n++] = k; putc_(hide ? '*' : k); }
+    }
+    out[n] = 0; putc_('\n');
+}
+static u32 hash(const char *s) { u32 h = 2166136261u; while (*s) h = (h ^ (u8)*s++) * 16777619u; return h ? h : 1; }
+static void askname(const char *q, char *out, const char *def) {
+    for (;;) {
+        ask(q, out, 16, 0);
+        if (!*out) { scopy(out, def, 16); return; }
+        int ok = 1;
+        for (char *p = out; *p; p++) {
+            *p = lower(*p);
+            if (!((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '-' || *p == '_')) ok = 0;
+        }
+        if (ok) return;
+        print("Use only a-z, 0-9, - and _\n");
+    }
+}
+static void askpass(void) {
+    char a[32], b[32];
+    for (;;) {
+        ask("Password (empty = none): ", a, 32, 1);
+        if (!*a) { cfg.pass = 0; return; }
+        ask("Repeat password: ", b, 32, 1);
+        if (seq(a, b)) { cfg.pass = hash(a); return; }
+        print("Passwords do not match.\n");
+    }
+}
+static int parse_tz(const char *s, int *out) {
+    int sign = 1, h = 0, m = 0, n = 0;
+    if (*s == '+' || *s == '-') sign = *s++ == '-' ? -1 : 1;
+    while (*s >= '0' && *s <= '9' && n < 3) { h = h * 10 + *s++ - '0'; n++; }
+    if (*s == ':') { s++; while (*s >= '0' && *s <= '9' && m < 100) m = m * 10 + *s++ - '0'; }
+    if (!n || *s || h > 14 || m > 59) return 0;
+    *out = sign * (h * 60 + m); return 1;
+}
+static void asktz(void) {
+    static const char *names[] = { "Tehran +3:30", "UTC / London", "Berlin / Geneva +1", "Istanbul +3", "Dubai +4", "New York -5" };
+    static const int off[] = { 210, 0, 60, 180, 240, -300 };
+    char in[16];
+    print("Time zone (no automatic summer time):\n");
+    for (int i = 0; i < 6; i++) { print("  "); printn(i + 1); print(") "); print(names[i]); putc_('\n'); }
+    print("  or type an offset like +5:30\n");
+    int tz = 210;
+    for (;;) {
+        ask("Choice [1]: ", in, 16, 0);
+        if (!*in) break;
+        if ((in[0] == '+' || in[0] == '-') && parse_tz(in, &tz)) break;
+        if (in[0] >= '1' && in[0] <= '6' && !in[1]) { tz = off[in[0] - '1']; break; }
+        print("Invalid choice.\n");
+    }
+    ask("Is the hardware clock UTC? (y = VM default, n = Windows PC) [y]: ", in, 16, 0);
+    cfg.utc = lower(in[0]) != 'n';
+    cfg.tz = tz;
+    /* a local-time clock already shows the right time */
+    tzmin = cfg.utc ? tz : 0;
+    struct tm t; now(&t);
+    print("Local time: "); print2(t.h); putc_(':'); print2(t.m); putc_('\n');
+}
+static void install(void) {
+    static u8 sec[512];
+    extern u8 bootsec[];
+    u32 ksect = *(u16 *)0x7DFC;
+    if (disk_sectors < 8192) { err("install", 0, "no usable IDE/ATA hard disk (4 MB or more) found"); return; }
+    if (!installed) {
+        int used = 0;
+        if (!ata_rw(0, sec, 0)) { err("install", 0, "cannot read disk"); return; }
+        for (int i = 0; i < 512; i++) used |= sec[i];
+        print("Disk size: "); printn(disk_sectors / 2048); print(" MB\n");
+        if (used) {                       /* never wipe a disk with data without asking */
+            color = 0x0C;
+            print("WARNING: this disk is NOT empty. Its data and operating system will be lost!\n");
+            print("Type ERASE to install VotkaOS on this disk: ");
+            color = 0x0A;
+            char in[16]; ask("", in, 16, 0);
+            if (!seq(in, "ERASE")) { print("Install cancelled.\n"); return; }
+        }
+    }
+    print("Installing...\n");
+    memcpy(sec, bootsec, 512);
+    u8 *e = sec + 446;                          /* one active partition entry, for picky BIOSes */
+    e[0] = 0x80; e[4] = 0x7F; e[8] = 1; e[13] = 0x20;
+    int ok = ata_rw(0, sec, 1);
+    for (u32 i = 0; ok && i < ksect; i++) ok = ata_rw(1 + i, (u8 *)0x400000 + i * 512, 1);
+    cfg.magic = MAGIC;
+    if (ok) ok = save(1);
+    installed = ok;
+    if (ok) print("Done. Remove the floppy/CD and reboot. Your files are saved automatically.\n");
+    else err("install", 0, "disk write failed");
+}
+
 /* ---------- commands ---------- */
 static const char *cmds[] = { "cal","cat","cd","chmod","clear","cp","date","df","du","echo","find","free","grep","halt",
     "head","help","hexdump","history","hostname","ls","man","mkdir","mv","nano","nl","poweroff","pwd","reboot","rev",
     "rm","rmdir","seq","shutdown","sleep","sort","stat","tac","tail","touch","tree","type","uname","uniq","uptime",
-    "wc","which","whoami","write", 0 };
+    "wc","which","whoami","write","sync","install","passwd","timezone", 0 };
 static const char *help[] = {
     "cal", "show this month", "cat", "cat FILE...  print files", "cd", "cd [DIR|-|~|..]", "chmod", "chmod 755 FILE",
     "clear", "clear the screen", "cp", "cp [-r] SRC DST", "date", "date and time", "df", "filesystem usage",
@@ -248,7 +438,8 @@ static const char *help[] = {
     "stat", "file details", "tac", "lines in reverse order", "tail", "tail [-n N] [FILE]", "touch", "touch FILE...",
     "tree", "tree [DIR]", "type", "type COMMAND", "uname", "uname [-a]", "uniq", "drop repeated lines",
     "uptime", "time since boot", "wc", "wc [-l|-w|-c] [FILE]", "which", "which COMMAND", "whoami", "current user",
-    "write", "write FILE TEXT...", 0 };
+    "write", "write FILE TEXT...", "sync", "save to disk now", "install", "install to hard disk (or update the system)",
+    "passwd", "change password", "timezone", "change time zone", 0 };
 
 static int iscmd(const char *s) { for (int i = 0; cmds[i]; i++) if (seq(cmds[i], s)) return 1; return 0; }
 
@@ -286,7 +477,7 @@ static void nano(const char *path) {
         if (k == K_CTRL + 's') {
             if (f < 0) f = create(path, 0);
             if (f < 0) continue;
-            memcpy(fs[f].data, b, len); fs[f].data[len] = 0; fs[f].size = len; now(&fs[f].mtime); dirty = 0;
+            memcpy(fs[f].data, b, len); fs[f].data[len] = 0; fs[f].size = len; now(&fs[f].mtime); dirty = 0; sync_();
         }
         else if (k == K_LEFT && pos > 0) pos--;
         else if (k == K_RIGHT && pos < len) pos++;
@@ -397,7 +588,7 @@ static void exec(int argc, char **argv, const char *in) {
             int f = l[i];
             if (!opt['a'] && fs[f].name[0] == '.') continue;
             if (opt['l']) {
-                perms(f); print(" root "); 
+                perms(f); putc_(' '); print(cfg.user); putc_(' ');
                 for (int v = fs[f].size; v < 1000; v = v ? v * 10 : 10) putc_(' ');
                 printn(fs[f].size); putc_(' '); when(&fs[f].mtime); putc_(' ');
             }
@@ -556,7 +747,7 @@ static void exec(int argc, char **argv, const char *in) {
     }
     else if (seq(cmd, "df") || seq(cmd, "free")) {
         int used = 1; for (int i = 1; i < MAXN; i++) used += fs[i].used;
-        print("RAM disk: "); printn(used); putc_('/'); printn(MAXN); print(" files, ");
+        print(installed ? "Disk: " : "RAM disk: "); printn(used); putc_('/'); printn(MAXN); print(" files, ");
         printn(du(0)); print(" bytes used, "); printn((MAXN - used) * (DATAN / 1024)); print(" KB free\n");
     }
     else if (seq(cmd, "stat")) {
@@ -572,13 +763,19 @@ static void exec(int argc, char **argv, const char *in) {
         if (f < 0) err(cmd, 0, "usage: chmod 755 FILE"); else fs[f].mode = m & 0777;
     }
     else if (seq(cmd, "clear")) clear();
+    else if (seq(cmd, "sync")) { if (installed) sync_(); else err(cmd, 0, "not installed, run 'install'"); }
+    else if (seq(cmd, "install")) { if (capture) err(cmd, 0, "cannot be piped"); else install(); }
+    else if (seq(cmd, "passwd") || seq(cmd, "timezone")) {
+        if (capture) { err(cmd, 0, "cannot be piped"); return; }
+        if (seq(cmd, "passwd")) askpass(); else asktz();
+    }
     else if (seq(cmd, "history")) {
         if (opt['c']) nhist = 0;
         for (int i = 0; i < nhist; i++) { printn(i + 1); print("  "); print(hist[i]); putc_('\n'); }
     }
-    else if (seq(cmd, "whoami")) print("root\n");
-    else if (seq(cmd, "hostname")) print("votka\n");
-    else if (seq(cmd, "uname")) print(opt['a'] ? "VotkaOS votka 0.2 i386\n" : "VotkaOS\n");
+    else if (seq(cmd, "whoami")) { print(cfg.user); putc_('\n'); }
+    else if (seq(cmd, "hostname")) { print(cfg.host); putc_('\n'); }
+    else if (seq(cmd, "uname")) print(opt['a'] ? "VotkaOS 0.3 i386\n" : "VotkaOS\n");
     else if (seq(cmd, "date")) { struct tm t; now(&t); when(&t); putc_(':'); print2(t.s); putc_('\n'); }
     else if (seq(cmd, "uptime")) {
         int u = (daysec() - boot_sec + 86400) % 86400;
@@ -608,13 +805,14 @@ static void exec(int argc, char **argv, const char *in) {
         if (capture || !x) err(cmd, 0, "usage: nano FILE"); else nano(x);
     }
     else if (seq(cmd, "reboot")) {
+        sync_();
         while (inb(0x64) & 2) ;
         outb(0x64, 0xFE); halt();
     }
     else if (seq(cmd, "poweroff") || seq(cmd, "shutdown")) {
-        outw(0x604, 0x2000); outw(0xB004, 0x2000); outw(0x4004, 0x3400); halt();
+        sync_(); outw(0x604, 0x2000); outw(0xB004, 0x2000); outw(0x4004, 0x3400); halt();
     }
-    else if (seq(cmd, "halt")) halt();
+    else if (seq(cmd, "halt")) { sync_(); halt(); }
     else err(cmd, 0, "command not found");
 }
 
@@ -664,9 +862,9 @@ static int plen;
 
 static void prompt(void) {
     char p[256]; fullpath(cwd, p);
-    color = 0x0B; print("root@votka"); color = 0x0F; putc_(':'); color = 0x09; print(p);
+    color = 0x0B; print(cfg.user); putc_('@'); print(cfg.host); color = 0x0F; putc_(':'); color = 0x09; print(p);
     color = 0x0F; print("# "); color = 0x0A;
-    plen = 13 + slen(p);
+    plen = slen(cfg.user) + slen(cfg.host) + slen(p) + 4;
     row0 = cy - plen / W;
 }
 static const char *predict(const char *line) {
@@ -765,15 +963,42 @@ static void readline(char *line) {
     }
 }
 
-void kmain(void) {
-    color = 0x0A; clear();
+static void first_boot(void) {
+    color = 0x0B; print("=== VotkaOS setup ===\n\n"); color = 0x0A;
+    askname("Your user name [user]: ", cfg.user, "user");
+    askname("Computer name [votka]: ", cfg.host, "votka");
+    askpass();
+    asktz();
+    memset(fsmem, 0, sizeof fsmem);
     fs[0].used = 1; fs[0].dir = 1; fs[0].mode = 0755; now(&fs[0].mtime);
     int home = mknode("home", 0, 1);
     mknode("bin", 0, 1); mknode("etc", 0, 1); mknode("tmp", 0, 1);
-    fwrite_(mknode("readme.txt", home, 0), "Salam! Welcome to VotkaOS.\n", 0);
-    cwd = oldcwd = home;
+    int me = mknode(cfg.user, home, 1);
+    fwrite_(mknode("readme.txt", me, 0), "Salam! Welcome to VotkaOS.\n", 0);
+    if (disk_sectors >= 8192) {       /* empty drive: installs by itself; used drive: asks for ERASE */
+        print("Drive found, installing VotkaOS on it...\n");
+        install();
+    } else print("No IDE hard disk found: running live, files are lost at power off.\n");
+}
+
+void kmain(void) {
+    color = 0x0A; clear();
+    ata_detect();
+    installed = load();
+    if (installed) {
+        tzmin = cfg.utc ? cfg.tz : 0;
+        while (cfg.pass) {
+            char in[32];
+            print(cfg.host); print(" login: "); print(cfg.user); putc_('\n');
+            ask("Password: ", in, 32, 1);
+            if (hash(in) == cfg.pass) break;
+            print("Wrong password.\n"); delay_sec(2);
+        }
+    } else first_boot();
+    cwd = oldcwd = resolve("~");
+    if (cwd < 0) cwd = oldcwd = 0;
     boot_sec = daysec();
-    print("VotkaOS 0.2 booted. Type 'help'.\n\n");
+    print("\nVotkaOS 0.3. Welcome "); print(cfg.user); print("! Type 'help'.\n\n");
     char line[256];
-    for (;;) { readline(line); run(line); }
+    for (;;) { readline(line); run(line); sync_(); }
 }
