@@ -56,7 +56,10 @@ Type `help` to list the commands and `man NAME` for details.
 
 ## Build from source
 
-On Windows, run `src\build.bat`. It uses the portable [Zig](https://ziglang.org) compiler (downloaded on first run if needed) and creates `votkaos.img` and `votkaos.iso`.
+1. Copy `build.bat` from the `help` folder into the `src` folder.
+2. In `src`, double-click `build.bat`.
+
+It uses the portable [Zig](https://ziglang.org) compiler (downloaded on first run if needed) and creates `votkaos.img` and `votkaos.iso` inside `src`.
 
 ## Project layout
 
