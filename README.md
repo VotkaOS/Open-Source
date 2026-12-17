@@ -5,20 +5,45 @@
 **A tiny operating system built from scratch in C and x86 assembly.**<br>
 Own bootloader · own shell · no GRUB · no Linux underneath
 
-![Version](https://img.shields.io/badge/version-0.3-brightgreen)
+![Version](https://img.shields.io/badge/version-0.4.1-brightgreen)
 ![Arch](https://img.shields.io/badge/arch-i386%20(BIOS)-blue)
 ![Language](https://img.shields.io/badge/language-C%20%2B%20ASM-orange)
 [![License](https://img.shields.io/badge/license-GPL--3.0-lightgrey)](LICENSE)
 
-<img src="assets/aboltb/img/Screenshot%202026-12-17%20093149.png" alt="VotkaOS 0.3 shell after first-boot setup" width="720">
+<img src="assets/benyvk/img/Screenshot 2026-12-17 145658.png" alt="VotkaOS 0.4.1 graphical chess" width="420"> <img src="assets/benyvk/img/Screenshot 2026-12-17 143405.png" alt="VotkaOS 0.4.1 VK snake game" width="420">
 
 </div>
 
-## What’s new in VotkaOS 0.3
+## What’s new in VotkaOS 0.4.1
 
-- Installs itself on an empty IDE hard disk, and saves files automatically.
-- First-boot setup: user name, computer name, password and time zone.
-- New commands: `install`, `sync`, `passwd`, `timezone`.
+- **Games:** an endless VK snake and graphical chess.
+- **New commands:** `snake`, `chess`, `calc`, `color`, `neofetch`.
+- **Easier time setup:** pick the correct time instead of answering a UTC question. `timezone clock` fixes a wrong one.
+- **Cleaner source:** the single `kernel.c` is now split into folders.
+
+## Games
+
+`help` lists the games first.
+
+### `snake`
+
+The snake eats VKs. Edges wrap around, the speed rises every 5 VKs, and a golden VK sometimes appears. The menu sets speed, walls, VK count, rocks and skin. The best score is kept in `~/.snake`.
+
+| Key | Action |
+|---|---|
+| Arrows / `WASD` | Move |
+| `P` or `Space` | Pause |
+| `+` / `-` | Change speed |
+| `R` / `M` / `Q` | Restart / menu / quit |
+
+### `chess`
+
+VGA graphics (320×200). Play White or Black against the computer (Easy, Medium, Hard), or two players on one keyboard. Includes castling, en passant, promotion, checkmate and the draw rules.
+
+| Key | Action |
+|---|---|
+| Arrows + `Enter` | Select a piece and move it |
+| `U` / `N` / `Q` | Undo / new game / quit |
 
 ## Features
 
@@ -30,6 +55,7 @@ Own bootloader · own shell · no GRUB · no Linux underneath
 - **Tab completion**, command history and grey suggestions.
 - **File system** with files and folders.
 - **Built-in editor:** `nano`.
+- **Built-in games:** `snake` and `chess`.
 
 ## Quick start
 
@@ -57,9 +83,10 @@ Type `help` to list the commands and `man NAME` for details.
 
 | Group | Commands |
 |---|---|
+| Games | `snake` `chess` |
 | Files | `ls` `cd` `pwd` `mkdir` `rmdir` `touch` `rm` `cp` `mv` `cat` `write` `find` `tree` `stat` `chmod` `du` `df` |
 | Text | `echo` `grep` `head` `tail` `sort` `uniq` `wc` `nl` `rev` `tac` `hexdump` |
-| System | `help` `man` `history` `clear` `date` `cal` `uptime` `uname` `whoami` `hostname` `free` `which` `type` `seq` `sleep` |
+| System | `help` `man` `history` `clear` `date` `cal` `uptime` `uname` `whoami` `hostname` `free` `which` `type` `seq` `sleep` `calc` `color` `neofetch` |
 | Setup and disk | `install` `sync` `passwd` `timezone` |
 | Power | `reboot` `poweroff` `shutdown` `halt` |
 | Editor | `nano` |
@@ -79,16 +106,28 @@ Type `help` to list the commands and `man NAME` for details.
 1. Copy `build.bat` from the `help` folder into the `src` folder.
 2. In `src`, double-click `build.bat`.
 
-It uses the portable [Zig](https://ziglang.org) compiler (downloaded on first run if needed) and creates `votkaos.img` and `votkaos.iso` inside `src`.
+It uses the portable [Zig](https://ziglang.org) compiler (downloaded on first run if needed) and creates `votkaos.img` and `votkaos.iso` inside `src`. Compiler warnings from `snake.c` and `keyboard.c` are expected.
+
+To try it quickly on Windows, copy `help/run.bat` into `src` and double-click it. It boots without a hard disk, so files are lost when you close it.
+
+## Updating an installed system
+
+Boot the new `votkaos.img` or `votkaos.iso` with your existing hard disk attached, then run `install`. Your files are kept.
 
 ## Project layout
 
-| File | Purpose |
+| Path (in `src/`) | Purpose |
 |---|---|
-| `src/kernel.c` | Kernel, shell, commands, file system, disk driver and setup |
-| `src/boot.s`, `src/boot.ld` | Bootloader |
-| `src/entry.s`, `src/linker.ld` | Kernel entry point and memory layout |
-| `src/mkimage.c` | Creates the bootable images |
+| `kernel.c` | Includes all the parts below |
+| `Games/` | Snake, chess engine and chess screen |
+| `drivers/` | Screen, keyboard, clock, disk and VGA graphics |
+| `fs/` | File system |
+| `shell/` | Commands, line editor and `calc` |
+| `system/` | Setup, install and startup |
+| `lib/` | String functions |
+| `boot.s`, `boot.ld` | Bootloader |
+| `entry.s`, `linker.ld` | Kernel entry point and memory layout |
+| `mkimage.c` | Creates the bootable images |
 
 ## Limitations
 
@@ -97,6 +136,7 @@ It uses the portable [Zig](https://ziglang.org) compiler (downloaded on first ru
 - The password only protects login. Files are not encrypted.
 - No automatic daylight saving time.
 - Tested in QEMU only.
+- The chess computer is meant for casual play.
 - Commands are simplified versions of their Linux counterparts.
 - `poweroff` only halts the system on VMware.
 
