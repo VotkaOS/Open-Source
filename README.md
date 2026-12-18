@@ -5,21 +5,30 @@
 **A tiny operating system built from scratch in C and x86 assembly.**<br>
 Own bootloader · own shell · no GRUB · no Linux underneath
 
-![Version](https://img.shields.io/badge/version-0.4.1-brightgreen)
+![Version](https://img.shields.io/badge/version-0.5.2-brightgreen)
 ![Arch](https://img.shields.io/badge/arch-i386%20(BIOS)-blue)
 ![Language](https://img.shields.io/badge/language-C%20%2B%20ASM-orange)
 [![License](https://img.shields.io/badge/license-GPL--3.0-lightgrey)](LICENSE)
 
-<img src="assets/benyvk/img/Screenshot 2026-12-17 145658.png" alt="VotkaOS 0.4.1 graphical chess" width="420"> <img src="assets/benyvk/img/Screenshot 2026-12-17 143405.png" alt="VotkaOS 0.4.1 VK snake game" width="420">
+<img src="assets/benyvk/img/Screenshot 2026-12-17 145658.png" alt="VotkaOS graphical chess" width="420"> <img src="assets/benyvk/img/Screenshot 2026-12-17 143405.png" alt="VotkaOS VK snake game" width="420">
 
 </div>
 
-## What’s new in VotkaOS 0.4.1
+## What’s new in VotkaOS 0.5.2
+
+- **Library manager `vk`:** install small plugins (`.vkl` files) with `vk install NAME`. See [Libraries](#libraries-vk).
+- **First library:** `ascii` prints text as big ASCII letters.
+- **Version:** the system, `uname -a`, `neofetch` and the welcome line now report 0.5.2.
+
+<details>
+<summary>Earlier: VotkaOS 0.4.1</summary>
 
 - **Games:** an endless VK snake and graphical chess.
 - **New commands:** `snake`, `chess`, `calc`, `color`, `neofetch`.
 - **Easier time setup:** pick the correct time instead of answering a UTC question. `timezone clock` fixes a wrong one.
 - **Cleaner source:** the single `kernel.c` is now split into folders.
+
+</details>
 
 ## Games
 
@@ -56,6 +65,7 @@ VGA graphics (320×200). Play White or Black against the computer (Easy, Medium,
 - **File system** with files and folders.
 - **Built-in editor:** `nano`.
 - **Built-in games:** `snake` and `chess`.
+- **Library manager:** `vk` installs plugins from the [libs](https://github.com/VotkaOS/libs) list or from any link.
 
 ## Quick start
 
@@ -79,6 +89,30 @@ In **VirtualBox** or **VMware**, create a **BIOS** (not UEFI) virtual machine wi
 
 Type `help` to list the commands and `man NAME` for details.
 
+## Libraries (`vk`)
+
+`vk` is the library (plugin) manager. Approved libraries are listed in [VotkaOS/libs](https://github.com/VotkaOS/libs).
+
+```
+vk list                      approved libraries, versions and status
+vk info NAME                 details of one library
+vk install NAME              download and install an approved library
+vk install NAME -l LINK      install from any link (not approved, asks YES)
+vk update                    update every installed approved library
+vk installed                 what is installed
+vk remove NAME               uninstall
+NAME [ARGS]                  run an installed library (or: vk run NAME)
+```
+
+VotkaOS has no network driver, so downloads go through the serial port to `tools/vkbridge.py` on the host computer. Start it before using `vk`, details in [`src/tools/README.md`](src/tools/README.md). Example:
+
+```
+vk install ascii
+ascii hello
+```
+
+Want to write your own library? Use [SDK-Libs](https://github.com/VotkaOS/SDK-Libs).
+
 ## Commands
 
 | Group | Commands |
@@ -90,6 +124,7 @@ Type `help` to list the commands and `man NAME` for details.
 | Setup and disk | `install` `sync` `passwd` `timezone` |
 | Power | `reboot` `poweroff` `shutdown` `halt` |
 | Editor | `nano` |
+| Libraries | `vk` |
 
 ## Keyboard
 
@@ -122,9 +157,10 @@ Boot the new `votkaos.img` or `votkaos.iso` with your existing hard disk attache
 | `Games/` | Snake, chess engine and chess screen |
 | `drivers/` | Screen, keyboard, clock, disk and VGA graphics |
 | `fs/` | File system |
-| `shell/` | Commands, line editor and `calc` |
+| `shell/` | Commands, line editor, `calc` and `vk` |
 | `system/` | Setup, install and startup |
 | `lib/` | String functions |
+| `tools/` | `vkbridge.py` (download bridge for `vk`) and `run-qemu.sh` |
 | `boot.s`, `boot.ld` | Bootloader |
 | `entry.s`, `linker.ld` | Kernel entry point and memory layout |
 | `mkimage.c` | Creates the bootable images |
@@ -132,7 +168,8 @@ Boot the new `votkaos.img` or `votkaos.iso` with your existing hard disk attache
 ## Limitations
 
 - Only IDE/ATA disks (primary master) are supported: no AHCI, NVMe or USB.
-- Up to 128 files and folders, 4 KB per file.
+- Up to 128 files and folders, 4 KB per file. A library (`.vkl`) is also at most 4 KB.
+- `vk` needs the host bridge (`vkbridge.py`) running: there is no network card driver.
 - The password only protects login. Files are not encrypted.
 - No automatic daylight saving time.
 - Tested in QEMU only.
