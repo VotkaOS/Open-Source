@@ -2,7 +2,7 @@
 static const char *cmds[] = { "cal","cat","cd","chmod","clear","cp","date","df","du","echo","find","free","grep","halt",
     "head","help","hexdump","history","hostname","ls","man","mkdir","mv","nano","nl","poweroff","pwd","reboot","rev",
     "rm","rmdir","seq","shutdown","sleep","sort","stat","tac","tail","touch","tree","type","uname","uniq","uptime",
-    "wc","which","whoami","write","sync","install","passwd","timezone","snake","chess","calc","color","neofetch", 0 };
+    "wc","which","whoami","write","sync","install","passwd","timezone","snake","chess","calc","color","neofetch","vk", 0 };
 static const char *help[] = {
     "cal", "show this month", "cat", "cat FILE...  print files", "cd", "cd [DIR|-|~|..]", "chmod", "chmod 755 FILE",
     "clear", "clear the screen", "cp", "cp [-r] SRC DST", "date", "date and time", "df", "filesystem usage",
@@ -20,7 +20,8 @@ static const char *help[] = {
     "write", "write FILE TEXT...", "sync", "save to disk now", "install", "install to hard disk (or update the system)",
     "passwd", "change password", "timezone", "change time zone  (timezone clock = fix a wrong time)",
     "snake", "endless snake game, eat the VKs", "chess", "graphical chess (keyboard)", "calc", "calc (2+3)*4   integers only",
-    "color", "color green|cyan|yellow|white|red|pink", "neofetch", "system information", 0 };
+    "color", "color green|cyan|yellow|white|red|pink", "neofetch", "system information",
+    "vk", "vk help  (install libraries: vk list, vk install NAME, vk install NAME -l LINK)", 0 };
 
 static int iscmd(const char *s) { for (int i = 0; cmds[i]; i++) if (seq(cmds[i], s)) return 1; return 0; }
 
@@ -377,6 +378,7 @@ static void exec(int argc, char **argv, const char *in) {
         print("\n  \\ \\/ /   | . \\     Uptime: "); printn(u / 60); print(" min");
         print("\n   \\__/    |_|\\_\\    Disk: "); print(installed ? "installed" : "live (RAM)"); putc_('\n');
     }
+    else if (seq(cmd, "vk")) vk_cmd(argc, argv);
     else if (seq(cmd, "whoami")) { print(cfg.user); putc_('\n'); }
     else if (seq(cmd, "hostname")) { print(cfg.host); putc_('\n'); }
     else if (seq(cmd, "uname")) print(opt['a'] ? "VotkaOS 0.4.1 i386\n" : "VotkaOS\n");
@@ -417,5 +419,5 @@ static void exec(int argc, char **argv, const char *in) {
         sync_(); outw(0x604, 0x2000); outw(0xB004, 0x2000); outw(0x4004, 0x3400); halt();
     }
     else if (seq(cmd, "halt")) { sync_(); halt(); }
-    else err(cmd, 0, "command not found");
+    else if (!validname(cmd) || !vk_run(cmd, argc, argv)) err(cmd, 0, "command not found");
 }
