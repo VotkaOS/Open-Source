@@ -374,14 +374,14 @@ static void exec(int argc, char **argv, const char *in) {
     else if (seq(cmd, "neofetch")) {
         int u = (daysec() - boot_sec + 86400) % 86400;
         print("\\ \\    / / | |/ /    "); print(cfg.user); putc_('@'); print(cfg.host);
-        print("\n \\ \\  / /  | ' /     OS: VotkaOS 0.4.1 i386");
+        print("\n \\ \\  / /  | ' /     OS: VotkaOS 0.5.2 i386");
         print("\n  \\ \\/ /   | . \\     Uptime: "); printn(u / 60); print(" min");
         print("\n   \\__/    |_|\\_\\    Disk: "); print(installed ? "installed" : "live (RAM)"); putc_('\n');
     }
     else if (seq(cmd, "vk")) vk_cmd(argc, argv);
     else if (seq(cmd, "whoami")) { print(cfg.user); putc_('\n'); }
     else if (seq(cmd, "hostname")) { print(cfg.host); putc_('\n'); }
-    else if (seq(cmd, "uname")) print(opt['a'] ? "VotkaOS 0.4.1 i386\n" : "VotkaOS\n");
+    else if (seq(cmd, "uname")) print(opt['a'] ? "VotkaOS 0.5.2 i386\n" : "VotkaOS\n");
     else if (seq(cmd, "date")) { struct tm t; now(&t); when(&t); putc_(':'); print2(t.s); putc_('\n'); }
     else if (seq(cmd, "uptime")) {
         int u = (daysec() - boot_sec + 86400) % 86400;

@@ -7,7 +7,7 @@
  * Downloads go over COM1 to tools/vkbridge.py running on the host (VotkaOS has no network stack).
  * The list of approved plugins is the table in the README.md of github.com/VotkaOS/libs.
  */
-#define VK_OSVER   ((0u << 16) | (4u << 8) | 1u)          /* 0.4.1 */
+#define VK_OSVER   ((0u << 16) | (5u << 8) | 2u)          /* 0.5.2 */
 #define VK_LIBS    "https://raw.githubusercontent.com/VotkaOS/libs/main/"
 #define VKL_MAGIC  0x314C4B56u                              /* "VKL1" */
 #define VKL_API    1u

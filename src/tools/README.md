@@ -24,6 +24,13 @@ vk installed / vk remove NAME    what is here / uninstall
 NAME [ARGS]                      run an installed plugin (or: vk run NAME)
 ```
 
+Example:
+
+```
+vk install ascii
+ascii hello world
+```
+
 Plugins are stored in `/lib/NAME.vkl`; `/etc/vk.db` remembers if each one is approved or came from a link.
 The first `vk` command after boot opens the serial port; if the bridge is not running you get
 `no answer from the bridge` after 30 seconds and nothing else happens.
