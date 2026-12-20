@@ -116,7 +116,7 @@ static void mirror_load(void) {
     if (f < 0 || fs[f].dir || fs[f].size < 8 || fs[f].size >= (int)sizeof mirror) return;
     memcpy(mirror, fs[f].data, fs[f].size); mirror[fs[f].size] = 0;
     for (int i = slen(mirror); i > 0 && (mirror[i - 1] == '\n' || mirror[i - 1] == '\r' || mirror[i - 1] == ' '); i--) mirror[i - 1] = 0;
-    if (!starts(mirror, "http://")) mirror[0] = 0;
+    if (!starts(mirror, "http://") && !starts(mirror, "https://")) mirror[0] = 0;
 }
 static const char *vk_fetch(const char *url, u8 *buf, int max, int *outlen) {
     char u[260];
@@ -149,12 +149,12 @@ static void vk_mirror(const char *arg) {
     mirror_load();
     if (!arg) {
         print("Library list: "); print(mirror[0] ? mirror : VK_LIBS); putc_('\n');
-        if (!mirror[0]) print("Direct GitHub links are https:// and VotkaOS has no TLS yet, so set an http:// mirror:\n  vk mirror http://YOUR-SERVER/libs/\n");
+        if (!mirror[0]) print("(the official list on GitHub; 'vk mirror LINK' reads it from another place instead)\n");
         return;
     }
     if (seq(arg, "-")) { int f = resolve("/etc/vk.mirror"); if (f >= 0) rm_tree(f); print("Mirror removed.\n"); return; }
     char m[120];
-    if (!starts(arg, "http://") || slen(arg) < 9 || slen(arg) > 100) { vk_err(arg, "the mirror must be an http:// link (at most 100 characters)"); return; }
+    if ((!starts(arg, "http://") && !starts(arg, "https://")) || slen(arg) < 9 || slen(arg) > 100) { vk_err(arg, "the mirror must be an http:// or https:// link (at most 100 characters)"); return; }
     scopy(m, arg, sizeof m);
     if (m[slen(m) - 1] != '/') scat(m, "/", sizeof m);
     if (!ensure_dir("/etc")) { vk_err("/etc", "cannot create directory"); return; }
@@ -430,8 +430,9 @@ static void vk_usage(void) {
           "  vk installed               what is installed here\n"
           "  vk remove NAME             uninstall\n"
           "  vk run NAME [ARGS]         run (or just type NAME)\n"
-          "  vk mirror [http://URL/|-]  show / set / remove an http:// copy of the libs list\n"
-          "Downloads use the built-in network (type 'ifconfig'). Only http:// links work for now.\n");
+          "  vk mirror [URL/|-]         show / set / remove another place to read the libs list from\n"
+          "Downloads use the built-in network (type 'ifconfig'). http:// and https:// work;\n"
+          "HTTPS is encrypted but the server certificate is not checked yet.\n");
 }
 
 static void vk_cmd(int argc, char **argv) {

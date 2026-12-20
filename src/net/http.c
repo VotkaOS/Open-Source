@@ -1,4 +1,4 @@
-/* ---------- HTTP client (http:// only, no TLS yet) ---------- */
+/* ---------- HTTP client: http:// and https:// (TLS in tls.c) ---------- */
 static int http_dots;                       /* print a dot for every 2 KB received (used by vk) */
 static int http_status;
 
@@ -33,15 +33,16 @@ static int hex_num(const u8 *s, int n, int *used) {         /* chunk size line *
 
 static char http_msg[100];
 
-/* downloads `url` (http://) into out (at most max bytes of body); follows redirects */
+static void port_str(char *o, int v) { int k = 0, d = 1; while (v / d >= 10) d *= 10; while (d) { o[k++] = '0' + v / d % 10; d /= 10; } o[k] = 0; }
+
+/* downloads `url` (http:// or https://) into out (at most max bytes of body); follows redirects */
 static const char *http_get(const char *url, u8 *out, int max, int *outlen) {
     char cur[260]; scopy(cur, url, sizeof cur);
     net_enter();
     for (int hop = 0; hop < 6; hop++) {
-        if (ci_starts(cur, "https://"))
-            return "https:// needs TLS, which VotkaOS does not have yet. Use an http:// link (for vk: 'vk mirror http://HOST/PATH/')";
-        if (!ci_starts(cur, "http://")) return "only http:// links work";
-        char host[100], path[170]; int port = 80, i = 7, h = 0;
+        int tls = ci_starts(cur, "https://");
+        if (!tls && !ci_starts(cur, "http://")) return "only http:// and https:// links work";
+        char host[100], path[170]; int port = tls ? 443 : 80, i = tls ? 8 : 7, h = 0;
         while (cur[i] && cur[i] != '/' && cur[i] != ':' && h < 99) host[h++] = cur[i++];
         host[h] = 0;
         if (cur[i] == ':') { port = 0; i++; while (cur[i] >= '0' && cur[i] <= '9') port = port * 10 + cur[i++] - '0'; }
@@ -54,32 +55,39 @@ static const char *http_get(const char *url, u8 *out, int max, int *outlen) {
         if (e) { scopy(http_msg, host, sizeof http_msg); scat(http_msg, ": ", sizeof http_msg); scat(http_msg, e, sizeof http_msg); return http_msg; }
         e = tcp_open(ip, port, nm->tcpbuf, sizeof nm->tcpbuf);
         if (e) return e;
+        if (tls && (e = tls_handshake(host))) { tcp_close(); return e; }
         char req[420]; scopy(req, "GET ", sizeof req); scat(req, path, sizeof req); scat(req, " HTTP/1.1\r\nHost: ", sizeof req);
         scat(req, host, sizeof req);
-        if (port != 80) { char pn[8]; int k = 0, v = port, d = 1; while (v / d >= 10) d *= 10; while (d) { pn[k++] = '0' + v / d % 10; d /= 10; } pn[k] = 0; scat(req, ":", sizeof req); scat(req, pn, sizeof req); }
+        if (port != (tls ? 443 : 80)) { char pn[8]; port_str(pn, port); scat(req, ":", sizeof req); scat(req, pn, sizeof req); }
         scat(req, "\r\nUser-Agent: VotkaOS\r\nAccept: */*\r\nConnection: close\r\n\r\n", sizeof req);
-        e = tcp_send((const u8 *)req, slen(req));
+        e = tls ? tls_write((const u8 *)req, slen(req)) : tcp_send((const u8 *)req, slen(req));
         if (e) { tcp_close(); return e; }
 
-        /* wait for the whole answer: the server closes the connection when it is done */
-        int last_len = -1, dots = 0; u32 last = ms(), began = last;
-        while (!t.fin && t.state == TS_OPEN) {
+        /* wait for the whole answer: the server closes the connection (or says close_notify) when it is done */
+        const u8 *b = tls ? tl.plain : nm->tcpbuf;
+        int last_len = -1, dots = 0, got = 0; u32 last = ms(), began = last; const char *terr2 = 0;
+        for (;;) {
             net_poll();
-            if (t.rlen != last_len) {
-                last_len = t.rlen; last = ms();
-                if (http_dots) while (dots < t.rlen / 2048) { putc_('.'); dots++; }
-                int he = find_hdr_end(nm->tcpbuf, t.rlen);
+            int ended = t.fin || t.state != TS_OPEN;
+            int pos0 = tl.pos;
+            if (tls) { terr2 = tls_pump(); got = tl.plen; if (terr2 || tl.closed) break; }
+            else got = t.rlen;
+            if (got != last_len) {
+                last_len = got; last = ms();
+                if (http_dots) while (dots < got / 2048) { putc_('.'); dots++; }
+                int he = find_hdr_end(b, got);
                 if (he > 0) {
                     char v[24];
-                    if (hdr_get((const char *)nm->tcpbuf, he, "content-length:", v, sizeof v) && t.rlen >= he + atoi_(v)) break;
+                    if (hdr_get((const char *)b, he, "content-length:", v, sizeof v) && got >= he + atoi_(v)) break;
                 }
             }
-            if (ms() - last > 15000) break;
-            if (ms() - began > 120000) break;
+            if (ended && (!tls || tl.pos == pos0)) break;
+            if (ms() - last > 15000 || ms() - began > 120000) break;
         }
-        int got = t.rlen, over = t.over, fin = t.fin, rst = t.rst; const char *terr = t.err;
+        int over = tls ? tl.over : t.over, fin = tls ? tl.closed || t.fin : t.fin, rst = t.rst; const char *terr = t.err;
+        if (tls) tls_close();
         tcp_close();
-        const u8 *b = nm->tcpbuf;
+        if (terr2) return terr2;
         int he = find_hdr_end(b, got);
         if (he < 0) { if (over) return "the answer is too big"; return rst && terr ? terr : "no answer from the server"; }
         http_status = 0;
@@ -87,7 +95,11 @@ static const char *http_get(const char *url, u8 *out, int max, int *outlen) {
         char v[260];
         if (http_status >= 300 && http_status < 400 && http_status != 304 && hdr_get((const char *)b, he, "location:", v, sizeof v)) {
             if (ci_starts(v, "http://") || ci_starts(v, "https://")) scopy(cur, v, sizeof cur);
-            else if (v[0] == '/') { scopy(cur, "http://", sizeof cur); scat(cur, host, sizeof cur); if (port != 80) { scat(cur, ":", sizeof cur); char pn[8]; int k = 0, q = port, d = 1; while (q / d >= 10) d *= 10; while (d) { pn[k++] = '0' + q / d % 10; d /= 10; } pn[k] = 0; scat(cur, pn, sizeof cur); } scat(cur, v, sizeof cur); }
+            else if (v[0] == '/') {
+                scopy(cur, tls ? "https://" : "http://", sizeof cur); scat(cur, host, sizeof cur);
+                if (port != (tls ? 443 : 80)) { char pn[8]; port_str(pn, port); scat(cur, ":", sizeof cur); scat(cur, pn, sizeof cur); }
+                scat(cur, v, sizeof cur);
+            }
             else return "redirected to a link VotkaOS cannot follow";
             continue;
         }
@@ -99,8 +111,9 @@ static const char *http_get(const char *url, u8 *out, int max, int *outlen) {
         }
         if (over) return "the answer is too big";
         int n = 0;
-        char te[24] = "";
+        char te[24] = "", cl[24];
         hdr_get((const char *)b, he, "transfer-encoding:", te, sizeof te);
+        int has_cl = hdr_get((const char *)b, he, "content-length:", cl, sizeof cl);
         if (ci_starts(te, "chunked")) {
             int p = he;
             for (;;) {
@@ -114,12 +127,11 @@ static const char *http_get(const char *url, u8 *out, int max, int *outlen) {
             }
         } else {
             n = got - he;
-            char cl[24];
-            if (hdr_get((const char *)b, he, "content-length:", cl, sizeof cl) && n < atoi_(cl)) return "incomplete download (the connection was cut)";
-            if (hdr_get((const char *)b, he, "content-length:", cl, sizeof cl) && n > atoi_(cl)) n = atoi_(cl);
+            if (has_cl && n < atoi_(cl)) return "incomplete download (the connection was cut)";
+            if (has_cl && n > atoi_(cl)) n = atoi_(cl);
             if (n > max) return "file too big";
             memcpy(out, b + he, n);
-            if (!fin && !hdr_get((const char *)b, he, "content-length:", cl, sizeof cl)) return "incomplete download (the connection was cut)";
+            if (!fin && !has_cl) return "incomplete download (the connection was cut)";
         }
         *outlen = n;
         return 0;

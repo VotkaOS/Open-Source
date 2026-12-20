@@ -19,7 +19,8 @@ struct netmem {
     u8 rxf[2048];            /* the frame being handled */
     u8 txf[1600];            /* frame under construction by the caller */
     u8 rpf[1600];            /* replies sent from inside the receive path (ACK, ping, ARP) */
-    u8 tcpbuf[32768];        /* raw HTTP answer (headers + body) */
+    u8 tcpbuf[49152];        /* raw answer from the server (headers + body, or TLS records) */
+    struct tlsst tls;
     u8 vklsave[0x10000];     /* memory under a running plugin, put back when it ends */
 };
 #define nm ((struct netmem *)NETMEM)
@@ -174,6 +175,7 @@ static int nic_recv(void) {
         struct desc *d = &nm->rx[e_rxi];
         if (!(d->x12 & 1)) return 0;
         int len = d->len, ok = (d->x12 & 2) && !d->x13 && len <= 2048;
+        ent_add(npit_read() ^ ms());
         if (ok) memcpy(nm->rxf, nm->rxbuf[e_rxi], len);
         d->x12 = 0; d->x13 = 0;
         e_wr(0x2818, e_rxi);

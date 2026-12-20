@@ -6,6 +6,7 @@ static u32 nrnd(void) { rnd_state = rnd_state * 1664525u + 1013904223u + npit_re
 static u16 get16(const u8 *p) { return p[0] << 8 | p[1]; }
 static u32 get32(const u8 *p) { return (u32)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 static void put16(u8 *p, u32 v) { p[0] = v >> 8; p[1] = v; }
+static void put24(u8 *p, u32 v) { p[0] = v >> 16; p[1] = v >> 8; p[2] = v; }
 static void put32(u8 *p, u32 v) { p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; }
 
 static u32 csum_add(u32 s, const u8 *p, int n) {
