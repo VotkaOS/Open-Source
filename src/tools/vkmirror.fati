@@ -1,0 +1,69 @@
+<?fati
+// vkmirror.fati - a copy of the VotkaOS libs repository for your Fati server (Panel-F).
+//
+// VotkaOS downloads from GitHub by itself now, so you only need this if you want
+// VotkaOS to read the libs list from your own server. Put this file in your site
+// folder, then in VotkaOS type one of:
+//
+//     vk mirror http://YOUR-HOST/vkmirror.fati/
+//     vk mirror http://YOUR-HOST/vkmirror.fati?f=
+//
+// (the file VotkaOS asks for, such as README.md, is added at the end of the link)
+// Only the repository below is served, nothing else.
+
+$repo   = "VotkaOS/libs";
+$branch = "main";
+
+function mirror_fail($code) {
+    http_response_code($code);
+    header("Content-Type: text/plain");
+    echo "not found";
+    exit;
+}
+
+// 1. which file was asked for
+$path = "";
+if (isset($_SERVER["PATH_INFO"])) {
+    $path = $_SERVER["PATH_INFO"];
+} else if (isset($_GET["f"])) {
+    $path = $_GET["f"];
+} else if (isset($_SERVER["REQUEST_URI"])) {
+    $uri = $_SERVER["REQUEST_URI"];
+    $k = strpos($uri, ".fati/");
+    if ($k !== false) {
+        $path = substr($uri, $k + 6);
+    }
+    $q = strpos($path, "?");
+    if ($q !== false) {
+        $path = substr($path, 0, $q);
+    }
+}
+$path = ltrim($path, "/");
+
+// 2. only letters, digits and . _ - / are allowed, and no ".." parts
+$allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-";
+$n = strlen($path);
+if ($n == 0 || $n > 200) {
+    mirror_fail(404);
+}
+for ($i = 0; $i < $n; $i++) {
+    if (strpos($allowed, substr($path, $i, 1)) === false) {
+        mirror_fail(404);
+    }
+}
+foreach (explode("/", $path) as $part) {
+    if ($part == "..") {
+        mirror_fail(404);
+    }
+}
+
+// 3. fetch it from GitHub and hand it over unchanged
+$data = file_get_contents("https://raw.githubusercontent.com/" . $repo . "/" . $branch . "/" . $path);
+if ($data === false) {
+    mirror_fail(404);
+}
+header("Content-Type: application/octet-stream");
+header("Content-Length: " . strlen($data));
+echo $data;
+exit;
+?>
