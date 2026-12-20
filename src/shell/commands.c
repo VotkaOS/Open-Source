@@ -2,7 +2,7 @@
 static const char *cmds[] = { "cal","cat","cd","chmod","clear","cp","date","df","du","echo","find","free","grep","halt",
     "head","help","hexdump","history","hostname","ls","man","mkdir","mv","nano","nl","poweroff","pwd","reboot","rev",
     "rm","rmdir","seq","shutdown","sleep","sort","stat","tac","tail","touch","tree","type","uname","uniq","uptime",
-    "wc","which","whoami","write","sync","install","passwd","timezone","snake","chess","calc","color","neofetch","vk", 0 };
+    "wc","which","whoami","write","sync","install","passwd","timezone","snake","chess","calc","color","neofetch","vk","ifconfig","ping","nslookup","wget","curl", 0 };
 static const char *help[] = {
     "cal", "show this month", "cat", "cat FILE...  print files", "cd", "cd [DIR|-|~|..]", "chmod", "chmod 755 FILE",
     "clear", "clear the screen", "cp", "cp [-r] SRC DST", "date", "date and time", "df", "filesystem usage",
@@ -21,7 +21,10 @@ static const char *help[] = {
     "passwd", "change password", "timezone", "change time zone  (timezone clock = fix a wrong time)",
     "snake", "endless snake game, eat the VKs", "chess", "graphical chess (keyboard)", "calc", "calc (2+3)*4   integers only",
     "color", "color green|cyan|yellow|white|red|pink", "neofetch", "system information",
-    "vk", "vk help  (install libraries: vk list, vk install NAME, vk install NAME -l LINK)", 0 };
+    "vk", "vk help  (install libraries: vk list, vk install NAME, vk install NAME -l LINK)",
+    "ifconfig", "ifconfig [dhcp]  network card, IP address (connects on first use)", "ping", "ping [-c N] HOST",
+    "nslookup", "nslookup HOST  find the IP address of a name", "wget", "wget http://URL [FILE]  save a file (4 KB max)",
+    "curl", "curl http://URL  print the answer", 0 };
 
 static int iscmd(const char *s) { for (int i = 0; cmds[i]; i++) if (seq(cmds[i], s)) return 1; return 0; }
 
@@ -374,14 +377,18 @@ static void exec(int argc, char **argv, const char *in) {
     else if (seq(cmd, "neofetch")) {
         int u = (daysec() - boot_sec + 86400) % 86400;
         print("\\ \\    / / | |/ /    "); print(cfg.user); putc_('@'); print(cfg.host);
-        print("\n \\ \\  / /  | ' /     OS: VotkaOS 0.5.2 i386");
+        print("\n \\ \\  / /  | ' /     OS: VotkaOS 0.6.0 i386");
         print("\n  \\ \\/ /   | . \\     Uptime: "); printn(u / 60); print(" min");
         print("\n   \\__/    |_|\\_\\    Disk: "); print(installed ? "installed" : "live (RAM)"); putc_('\n');
     }
     else if (seq(cmd, "vk")) vk_cmd(argc, argv);
+    else if (seq(cmd, "ifconfig")) cmd_ifconfig(x);
+    else if (seq(cmd, "ping")) cmd_ping(na, a, opt['c']);
+    else if (seq(cmd, "nslookup")) cmd_nslookup(x);
+    else if (seq(cmd, "wget") || seq(cmd, "curl")) cmd_get(cmd, na, a);
     else if (seq(cmd, "whoami")) { print(cfg.user); putc_('\n'); }
     else if (seq(cmd, "hostname")) { print(cfg.host); putc_('\n'); }
-    else if (seq(cmd, "uname")) print(opt['a'] ? "VotkaOS 0.5.2 i386\n" : "VotkaOS\n");
+    else if (seq(cmd, "uname")) print(opt['a'] ? "VotkaOS 0.6.0 i386\n" : "VotkaOS\n");
     else if (seq(cmd, "date")) { struct tm t; now(&t); when(&t); putc_(':'); print2(t.s); putc_('\n'); }
     else if (seq(cmd, "uptime")) {
         int u = (daysec() - boot_sec + 86400) % 86400;

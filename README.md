@@ -5,7 +5,7 @@
 **A tiny operating system built from scratch in C and x86 assembly.**<br>
 Own bootloader · own shell · no GRUB · no Linux underneath
 
-![Version](https://img.shields.io/badge/version-0.5.2-brightgreen)
+![Version](https://img.shields.io/badge/version-0.6.0-brightgreen)
 ![Arch](https://img.shields.io/badge/arch-i386%20(BIOS)-blue)
 ![Language](https://img.shields.io/badge/language-C%20%2B%20ASM-orange)
 [![License](https://img.shields.io/badge/license-GPL--3.0-lightgrey)](LICENSE)
@@ -14,11 +14,22 @@ Own bootloader · own shell · no GRUB · no Linux underneath
 
 </div>
 
-## What’s new in VotkaOS 0.5.2
+## What’s new in VotkaOS 0.6.0
+
+- **VotkaOS is online:** it has its own internet stack now (IP and TCP), with no other OS and no helper program. It connects by itself the first time you use the network.
+- **Drivers and protocols:** Intel e1000 (QEMU, VirtualBox, VMware) and Realtek RTL8139 cards, ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP and an HTTP/1.1 client.
+- **New commands:** `ifconfig`, `ping`, `nslookup`, `wget`, `curl`.
+- **`vk` downloads on its own:** the serial bridge (`vkbridge.py`) is gone. `vk mirror` sets an `http://` copy of the libs list (see [Libraries](#libraries-vk)).
+- **Safer plugins:** running a plugin no longer overwrites kernel memory.
+
+<details>
+<summary>Earlier: VotkaOS 0.5.2</summary>
 
 - **Library manager `vk`:** install small plugins (`.vkl` files) with `vk install NAME`. See [Libraries](#libraries-vk).
 - **First library:** `ascii` prints text as big ASCII letters.
 - **Version:** the system, `uname -a`, `neofetch` and the welcome line now report 0.5.2.
+
+</details>
 
 <details>
 <summary>Earlier: VotkaOS 0.4.1</summary>
@@ -66,10 +77,11 @@ VGA graphics (320×200). Play White or Black against the computer (Easy, Medium,
 - **Built-in editor:** `nano`.
 - **Built-in games:** `snake` and `chess`.
 - **Library manager:** `vk` installs plugins from the [libs](https://github.com/VotkaOS/libs) list or from any link.
+- **Internet:** own IP/TCP stack with DHCP, DNS and an HTTP client (`ifconfig`, `ping`, `nslookup`, `wget`, `curl`).
 
 ## Quick start
 
-Download [`src/votkaos.img`](src/votkaos.img), then create an empty virtual disk and boot with [QEMU](https://www.qemu.org/download/):
+Download `votkaos.img` from the [latest release](https://github.com/VotkaOS/Open-Source/releases/latest), then create an empty virtual disk and boot with [QEMU](https://www.qemu.org/download/):
 
 ```sh
 qemu-img create -f raw hd.img 32M
@@ -82,7 +94,7 @@ After setup, VotkaOS installs itself on the empty disk. From then on, boot from 
 qemu-system-i386 -drive format=raw,file=hd.img,if=ide
 ```
 
-In **VirtualBox** or **VMware**, create a **BIOS** (not UEFI) virtual machine with an **IDE** hard disk, and boot `votkaos.iso` (created by the build) as a CD. Remove it after installation.
+In **VirtualBox** or **VMware**, create a **BIOS** (not UEFI) virtual machine with an **IDE** hard disk, and boot `votkaos.iso` (created by the build) as a CD. Remove it after installation. For the network use a **NAT** adapter of type *Intel PRO/1000 (e1000)*.
 
 > [!WARNING]
 > Installing erases the target disk. If the disk is not empty, VotkaOS asks you to type `ERASE` first.
@@ -104,7 +116,7 @@ vk remove NAME               uninstall
 NAME [ARGS]                  run an installed library (or: vk run NAME)
 ```
 
-VotkaOS has no network driver, so downloads go through the serial port to `tools/vkbridge.py` on the host computer. Start it before using `vk`, details in [`src/tools/README.md`](src/tools/README.md). Example:
+`vk` downloads with VotkaOS’s own network, there is nothing to start on the host. VotkaOS has no TLS yet and GitHub only serves `https://`, so `vk` reads the list from an `http://` copy (a *mirror*) that you set once: `vk mirror http://HOST/PATH/`. [`src/tools/vkmirror.py`](src/tools/vkmirror.py) (any computer) and [`src/tools/vkmirror.php`](src/tools/vkmirror.php) (any PHP web host) provide one, details in [`src/tools/README.md`](src/tools/README.md). Example:
 
 ```
 vk install ascii
@@ -124,6 +136,7 @@ Want to write your own library? Use [SDK-Libs](https://github.com/VotkaOS/SDK-Li
 | Setup and disk | `install` `sync` `passwd` `timezone` |
 | Power | `reboot` `poweroff` `shutdown` `halt` |
 | Editor | `nano` |
+| Network | `ifconfig` `ping` `nslookup` `wget` `curl` |
 | Libraries | `vk` |
 
 ## Keyboard
@@ -156,11 +169,12 @@ Boot the new `votkaos.img` or `votkaos.iso` with your existing hard disk attache
 | `kernel.c` | Includes all the parts below |
 | `Games/` | Snake, chess engine and chess screen |
 | `drivers/` | Screen, keyboard, clock, disk and VGA graphics |
+| `net/` | Network card drivers, IP/TCP stack, DHCP, DNS and HTTP |
 | `fs/` | File system |
-| `shell/` | Commands, line editor, `calc` and `vk` |
+| `shell/` | Commands, line editor, `calc`, `vk` and the network commands |
 | `system/` | Setup, install and startup |
 | `lib/` | String functions |
-| `tools/` | `vkbridge.py` (download bridge for `vk`) and `run-qemu.sh` |
+| `tools/` | `vkmirror.py` / `vkmirror.php` (http mirror for `vk`) and `run-qemu.sh` |
 | `boot.s`, `boot.ld` | Bootloader |
 | `entry.s`, `linker.ld` | Kernel entry point and memory layout |
 | `mkimage.c` | Creates the bootable images |
@@ -169,7 +183,7 @@ Boot the new `votkaos.img` or `votkaos.iso` with your existing hard disk attache
 
 - Only IDE/ATA disks (primary master) are supported: no AHCI, NVMe or USB.
 - Up to 128 files and folders, 4 KB per file. A library (`.vkl`) is also at most 4 KB.
-- `vk` needs the host bridge (`vkbridge.py`) running: there is no network card driver.
+- Network: IPv4 only, `http://` only (no TLS/HTTPS yet), one TCP connection at a time, Intel e1000 and Realtek RTL8139 cards (no Wi-Fi). Plain http can be changed on its way, so use a mirror you control.
 - The password only protects login. Files are not encrypted.
 - No automatic daylight saving time.
 - Tested in QEMU only.

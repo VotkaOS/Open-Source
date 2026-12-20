@@ -4,10 +4,10 @@
  *
  * A plugin is a small flat binary (*.vkl, max 4 KB) built with SDK-Libs. It is stored in /lib,
  * loaded at VKL_BASE and called with a table of kernel functions (struct vk_api).
- * Downloads go over COM1 to tools/vkbridge.py running on the host (VotkaOS has no network stack).
+ * Downloads use VotkaOS's own network stack (net/): network card, DHCP, DNS, TCP and HTTP.
  * The list of approved plugins is the table in the README.md of github.com/VotkaOS/libs.
  */
-#define VK_OSVER   ((0u << 16) | (5u << 8) | 2u)          /* 0.5.2 */
+#define VK_OSVER   ((0u << 16) | (6u << 8) | 0u)          /* 0.6.0 */
 #define VK_LIBS    "https://raw.githubusercontent.com/VotkaOS/libs/main/"
 #define VKL_MAGIC  0x314C4B56u                              /* "VKL1" */
 #define VKL_API    1u
@@ -77,7 +77,6 @@ static const struct vk_api vkapi = {
 };
 
 /* ---------- small helpers ---------- */
-static void scat(char *d, const char *s, int max) { int n = slen(d); scopy(d + n, s, max - n); }
 static int validname(const char *s) {
     int n = slen(s);
     if (n < 1 || n > 15) return 0;
@@ -104,53 +103,65 @@ static void pad_ver(u32 v, int n) {
     for (int i = 0; i < 3; i++) len += t[i] >= 100 ? 3 : t[i] >= 10 ? 2 : 1;
     for (len += 2; len < n; len++) putc_(' ');
 }
-static u32 fnv1a(const u8 *p, int n) { u32 h = 2166136261u; while (n--) h = (h ^ *p++) * 16777619u; return h; }
-static int hexval(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; }
 static void vk_err(const char *what, const char *msg) { err("vk", what, msg); }
 
-/* ---------- download over the serial bridge ---------- */
+/* ---------- download: VotkaOS's own network stack (net/) ---------- */
 static char ferr[120];
 static u8 dl[IDX_MAX + 1];
+static char mirror[120];            /* optional http:// copy of the libs repository, kept in /etc/vk.mirror */
 
+static void mirror_load(void) {
+    mirror[0] = 0;
+    int f = resolve("/etc/vk.mirror");
+    if (f < 0 || fs[f].dir || fs[f].size < 8 || fs[f].size >= (int)sizeof mirror) return;
+    memcpy(mirror, fs[f].data, fs[f].size); mirror[fs[f].size] = 0;
+    for (int i = slen(mirror); i > 0 && (mirror[i - 1] == '\n' || mirror[i - 1] == '\r' || mirror[i - 1] == ' '); i--) mirror[i - 1] = 0;
+    if (!starts(mirror, "http://")) mirror[0] = 0;
+}
 static const char *vk_fetch(const char *url, u8 *buf, int max, int *outlen) {
-    if (!com_tried) com_init();
-    if (!com_ok) return "no serial port (COM1) found: start the VM with a serial port, see tools/README.md";
+    char u[260];
     int ul = slen(url);
     if (ul > 200) return "link too long";
     for (int i = 0; i < ul; i++) if ((u8)url[i] <= 32 || (u8)url[i] > 126) return "bad link";
-    com_flush();
-    com_puts("VK1 GET "); { char n[12]; int k = 0, v = max; do { n[k++] = '0' + v % 10; v /= 10; } while (v); while (k) com_putc(n[--k]); }
-    com_putc(' '); com_puts(url); com_putc('\n');
-    char line[160];
-    int ok = 0;
-    for (int tries = 0; tries < 8 && !ok; tries++) {
-        if (!com_line(line, sizeof line, 30)) return "no answer from the bridge (is tools/vkbridge.py running?)";
-        ok = starts(line, "VK1 ");
+    scopy(u, url, sizeof u);
+    /* github.com/USER/REPO/blob/REF/PATH is the web page; the file itself is on raw.githubusercontent.com */
+    if (starts(u, "https://github.com/")) {
+        const char *p = u + 19, *q = p;
+        int slashes = 0; while (*q && slashes < 2) { if (*q == '/') slashes++; q++; }
+        if (slashes == 2 && (starts(q, "blob/") || starts(q, "raw/"))) {
+            char o[260]; scopy(o, "https://raw.githubusercontent.com/", sizeof o);
+            int n = slen(o); memcpy(o + n, p, q - p); o[n + (q - p)] = 0;
+            scat(o, q[0] == 'b' ? q + 5 : q + 4, sizeof o);
+            scopy(u, o, sizeof u);
+        }
     }
-    if (!ok) return "bad answer from the bridge";
-    if (starts(line + 4, "ERR")) {
-        scopy(ferr, "bridge: ", sizeof ferr);
-        scat(ferr, line[7] ? line + 8 : "unknown error", sizeof ferr);
-        return ferr;
-    }
-    if (!starts(line + 4, "OK ")) return "bad answer from the bridge";
-    const char *p = line + 7;
-    int len = atoi_(p);
-    while (*p && *p != ' ') p++;
-    u32 want = 0; int digits = 0;
-    while (*p == ' ') p++;
-    for (; hexval(*p) >= 0; p++, digits++) want = want << 4 | hexval(*p);
-    if (!digits) return "bad answer from the bridge";
-    if (len > max) return "file too big";
-    for (int i = 0; i < len; i++) {
-        int c = com_getc(10);
-        if (c < 0) return "transfer timed out";
-        buf[i] = c;
-        if ((i & 511) == 511) putc_('.');
-    }
-    if (fnv1a(buf, len) != want) return "checksum mismatch, try again";
-    *outlen = len;
+    mirror_load();
+    if (mirror[0] && starts(u, VK_LIBS)) { char o[260]; scopy(o, mirror, sizeof o); scat(o, u + slen(VK_LIBS), sizeof o); scopy(u, o, sizeof u); }
+    http_dots = 1;
+    const char *e = http_get(u, buf, max, outlen);
+    http_dots = 0;
+    if (e) { scopy(ferr, e, sizeof ferr); return ferr; }
     return 0;
+}
+
+static int ensure_dir(const char *path);
+static void vk_mirror(const char *arg) {
+    mirror_load();
+    if (!arg) {
+        print("Library list: "); print(mirror[0] ? mirror : VK_LIBS); putc_('\n');
+        if (!mirror[0]) print("Direct GitHub links are https:// and VotkaOS has no TLS yet, so set an http:// mirror:\n  vk mirror http://YOUR-SERVER/libs/\n");
+        return;
+    }
+    if (seq(arg, "-")) { int f = resolve("/etc/vk.mirror"); if (f >= 0) rm_tree(f); print("Mirror removed.\n"); return; }
+    char m[120];
+    if (!starts(arg, "http://") || slen(arg) < 9 || slen(arg) > 100) { vk_err(arg, "the mirror must be an http:// link (at most 100 characters)"); return; }
+    scopy(m, arg, sizeof m);
+    if (m[slen(m) - 1] != '/') scat(m, "/", sizeof m);
+    if (!ensure_dir("/etc")) { vk_err("/etc", "cannot create directory"); return; }
+    int f = resolve("/etc/vk.mirror"); if (f < 0) f = create("/etc/vk.mirror", 0);
+    if (f < 0 || fs[f].dir) { vk_err("/etc/vk.mirror", "cannot write"); return; }
+    fs[f].size = slen(m); memcpy(fs[f].data, m, fs[f].size + 1); now(&fs[f].mtime);
+    print("Library list is now read from "); print(m); putc_('\n');
 }
 
 /* ---------- the index: the table in libs/README.md ---------- */
@@ -265,10 +276,12 @@ static int vk_run(const char *name, int argc, char **argv) {
     if (e) { vk_err(name, e); return 1; }
     const struct vkl_header *h = (const struct vkl_header *)fs[f].data;
     u32 entry = h->entry;
+    memcpy(nm->vklsave, (void *)VKL_BASE, VKL_MEM);        /* the plugin area overlaps kernel memory: put it back afterwards */
     memset((void *)VKL_BASE, 0, VKL_MEM);
     memcpy((void *)VKL_BASE, fs[f].data, fs[f].size);
     int (*main_)(const struct vk_api *, int, char **) = (int (*)(const struct vk_api *, int, char **))entry;
     main_(&vkapi, argc, argv);
+    memcpy((void *)VKL_BASE, nm->vklsave, VKL_MEM);
     return 1;
 }
 
@@ -417,7 +430,8 @@ static void vk_usage(void) {
           "  vk installed               what is installed here\n"
           "  vk remove NAME             uninstall\n"
           "  vk run NAME [ARGS]         run (or just type NAME)\n"
-          "Downloads need tools/vkbridge.py on the host (see tools/README.md).\n");
+          "  vk mirror [http://URL/|-]  show / set / remove an http:// copy of the libs list\n"
+          "Downloads use the built-in network (type 'ifconfig'). Only http:// links work for now.\n");
 }
 
 static void vk_cmd(int argc, char **argv) {
@@ -443,6 +457,7 @@ static void vk_cmd(int argc, char **argv) {
     else if (seq(sub, "update") || seq(sub, "upgrade")) vk_update();
     else if (seq(sub, "remove") || seq(sub, "rm") || seq(sub, "uninstall")) { if (!name) vk_err(0, "usage: vk remove NAME"); else vk_remove(name); }
     else if (seq(sub, "run")) { if (!name || !validname(name) || !vk_run(name, argc - 2, argv + 2)) vk_err(name, "not installed"); }
+    else if (seq(sub, "mirror")) vk_mirror(name);
     else if (seq(sub, "help") || seq(sub, "-h") || seq(sub, "--help")) vk_usage();
     else { vk_err(sub, "unknown command"); vk_usage(); }
 }
