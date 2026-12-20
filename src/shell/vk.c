@@ -7,7 +7,7 @@
  * Downloads use VotkaOS's own network stack (net/): network card, DHCP, DNS, TCP and HTTP.
  * The list of approved plugins is the table in the README.md of github.com/VotkaOS/libs.
  */
-#define VK_OSVER   ((0u << 16) | (6u << 8) | 0u)          /* 0.6.0 */
+#define VK_OSVER   ((0u << 16) | (6u << 8) | 1u)          /* 0.6.1 */
 #define VK_LIBS    "https://raw.githubusercontent.com/VotkaOS/libs/main/"
 #define VKL_MAGIC  0x314C4B56u                              /* "VKL1" */
 #define VKL_API    1u
