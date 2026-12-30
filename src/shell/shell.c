@@ -1,41 +1,78 @@
-/* ---------- shell: quotes, |, >, >>, ; ---------- */
+/* ---------- shell: quotes, |, >, >>, <, 2>, ;, &&, || ----------
+ * May be called again from inside a command (a script), so everything it needs is on the stack or in the pool.
+ * ESC makes the next character ordinary text; only scripts produce it. */
+static void save_output(const char *path, const char *text, int append) {
+    if (seq(path, "/dev/null")) return;
+    int f = resolve(path); if (f < 0) f = create(path, 0);
+    if (f < 0 || fs[f].dir) err("shell", path, "cannot write");
+    else fwrite_(f, text, append);
+}
 static void run(const char *line) {
-    static char words[1024], buf[2][OUTMAX];
-    char *argv[32]; int argc = 0, w = 0, cur = 0, redir = 0; const char *in = 0;
-    char *target = 0;
+    int base = pooln, w = 0, argc = 0, cur = 0, redir = 0, want = 0, skip = 0, errs = 0, toscreen = 0;
+    char *words = palloc(), *buf[2] = {0, 0}, *argv[32], *target = 0, *from = 0;
+    const char *in = run_in; run_in = 0;
+    if (!words) return;
     for (;;) {
         while (*line == ' ') line++;
-        char c = *line;
-        if (c == 0 || c == ';' || c == '|') {
-            if (redir && !target) { err("shell", 0, "missing file after >"); return; }
-            capture = (c == '|' || redir) ? buf[cur] : 0;
-            if (capture) { caplen = 0; capture[0] = 0; }
-            if (argc) exec(argc, argv, in);
-            capture = 0;
-            if (redir) {
-                int f = resolve(target); if (f < 0) f = create(target, 0);
-                if (f < 0 || fs[f].dir) err("shell", target, "cannot write");
-                else fwrite_(f, buf[cur], redir == 2);
+        char c = *line; int two = c && line[1] == c;
+        if (c == 0 || c == ';' || c == '|' || (c == '&' && two)) {
+            int pipe = c == '|' && !two;
+            if (want) { err("shell", 0, "missing file after < or >"); break; }
+            if (!skip && !stopkey && !(sc && sc->flow) && (argc || redir)) {
+                struct cap outer = { capture, caplen }; int olderr = errto, ok = 1;
+                if (from) {
+                    int f = resolve(from);
+                    if (f < 0 || fs[f].dir) { err("shell", from, "no such file"); ok = 0; } else in = fs[f].data;
+                }
+                if (pipe || redir) {
+                    if (!buf[cur] && !(buf[cur] = palloc())) break;
+                    cap_begin(buf[cur]);
+                }
+                if (toscreen) capture = 0;
+                if (errs) errto = errs;
+                if (ok && argc) exec(argc, argv, in);
+                errto = olderr;
+                if (pipe || redir || toscreen) cap_end(outer);
+                if (redir && ok) save_output(target, buf[cur], redir == 2);
             }
             in = 0;
-            if (c == '|') { in = buf[cur]; if (redir) in = ""; cur ^= 1; }
-            argc = 0; redir = 0; target = 0; w = 0;
-            if (!c) return;
-            line++; continue;
+            if (pipe) { in = buf[cur] && !redir ? buf[cur] : ""; cur ^= 1; }
+            else { skip = c == '|' ? status == 0 : c == '&' ? status != 0 : 0; w = 0; }
+            argc = redir = errs = toscreen = 0; target = from = 0;
+            if (!c) break;
+            line += pipe || c == ';' ? 1 : 2; continue;
         }
-        if (c == '>') { redir = 1; line++; if (*line == '>') { redir = 2; line++; } continue; }
+        if (c == '<') { want = 2; line++; continue; }
+        if (starts(line, "2>") || starts(line, "&>")) {
+            if (starts(line, "2>&1")) { errs = 2; line += 4; }
+            else if (c == '&') { errs = 2; redir = 1; want = 1; line += 2; }
+            else { want = 3; line += 2; if (*line == '>') line++; }
+            continue;
+        }
+        if (starts(line, "1>")) { line++; continue; }
+        if (starts(line, ">&2")) { toscreen = 1; line += 3; continue; }
+        if (c == '>') { redir = 1; want = 1; line++; if (*line == '>') { redir = 2; line++; } continue; }
         char *start = words + w; char q = 0;
-        while (*line && (q || (*line != ' ' && *line != ';' && *line != '|' && *line != '>'))) {
-            if (q && *line == q) q = 0;
+        while (*line && (q || !(*line == ' ' || *line == ';' || *line == '|' || *line == '>' || *line == '<' || (*line == '&' && line[1] == '&')))) {
+            if (*line == ESC && line[1]) { line++; if (w < OUTMAX - 2) words[w++] = *line; }
+            else if (q && *line == q) q = 0;
             else if (!q && (*line == '"' || *line == '\'')) q = *line;
-            else if (w < 1022) words[w++] = *line;
+            else if (w < OUTMAX - 2) words[w++] = *line;
             line++;
         }
+        if (w >= OUTMAX - 2) { err("shell", 0, "line is too long"); break; }
         words[w++] = 0;
-        if (w > 1022) w = 1022;
-        if (redir && !target) target = start;
+        if (want == 1) target = start;
+        else if (want == 2) from = start;
+        else if (want == 3) {
+            if (!seq(start, "/dev/null")) { err("shell", "2>", "only 2>/dev/null and 2>&1 work"); break; }
+            errs = 1;
+        }
         else if (argc < 31) argv[argc++] = start;
+        else { err("shell", 0, "too many words (31 max)"); break; }
+        want = 0;
     }
+    pooln = base;
 }
 
 /* ---------- line editor: history, Tab completion, grey prediction ---------- */
@@ -78,7 +115,7 @@ static void insert(char *line, int *pos, const char *s) {
 }
 static void complete(char *line, int *pos, int listing) {
     int s = *pos;
-    while (s > 0 && !(line[s-1] == ' ' || line[s-1] == '|' || line[s-1] == ';' || line[s-1] == '>')) s--;
+    while (s > 0 && !(line[s-1] == ' ' || line[s-1] == '|' || line[s-1] == ';' || line[s-1] == '>' || line[s-1] == '<')) s--;
     int b = s; while (b > 0 && line[b-1] == ' ') b--;
     int command = b == 0 || line[b-1] == '|' || line[b-1] == ';';
     if (!command) {       /* "man ca<Tab>" also completes command names */

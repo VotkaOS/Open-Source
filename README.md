@@ -80,9 +80,10 @@ VGA graphics (320×200). Play White or Black against the computer (Easy, Medium,
 - **Installs to a hard disk:** system, settings and files all live on the drive.
 - **Auto-save** after every command and on `Ctrl+S` in `nano`.
 - **First-boot setup:** user name, computer name, password and time zone.
-- **Linux-like shell** with pipes `|`, redirection `>` `>>`, chaining `;` and quotes.
+- **Linux-like shell** with pipes `|`, redirection `>` `>>`, chaining `;` `&&` `||` and quotes.
 - **Tab completion**, command history and grey suggestions.
 - **File system** with files and folders.
+- **Scripts:** runs `.sh`, Windows `.bat` and its own `.vk` language. See [SCRIPTS.md](SCRIPTS.md).
 - **Built-in editor:** `nano`.
 - **Built-in games:** `snake` and `chess`.
 - **Library manager:** `vk` installs plugins from the [libs](https://github.com/VotkaOS/libs) list or from any link.
@@ -134,6 +135,22 @@ ascii hello
 
 Want to write your own library? Use [SDK-Libs](https://github.com/VotkaOS/SDK-Libs).
 
+## Scripts
+
+```
+run hello.vk            VotkaOS's own language
+run hello.sh Beny       Linux-style shell script
+run hello.bat           Windows batch file
+```
+
+```
+ask name "Your name? "
+for i in 1..3 { say "{i}: Salam {name}!" }
+$ ls -l | grep txt
+```
+
+`Ctrl+C` stops a script, and a script placed in `/bin` becomes a command. The languages are described in [SCRIPTS.md](SCRIPTS.md).
+
 ## Commands
 
 | Group | Commands |
@@ -142,6 +159,7 @@ Want to write your own library? Use [SDK-Libs](https://github.com/VotkaOS/SDK-Li
 | Files | `ls` `cd` `pwd` `mkdir` `rmdir` `touch` `rm` `cp` `mv` `cat` `write` `find` `tree` `stat` `chmod` `du` `df` |
 | Text | `echo` `grep` `head` `tail` `sort` `uniq` `wc` `nl` `rev` `tac` `hexdump` |
 | System | `help` `man` `history` `clear` `date` `cal` `uptime` `uname` `whoami` `hostname` `free` `which` `type` `seq` `sleep` `calc` `color` `neofetch` |
+| Scripts | `run` `sh` `bat` `test` `printf` `true` `false` |
 | Setup and disk | `install` `sync` `passwd` `timezone` |
 | Power | `reboot` `poweroff` `shutdown` `halt` |
 | Editor | `nano` |
@@ -155,7 +173,7 @@ Want to write your own library? Use [SDK-Libs](https://github.com/VotkaOS/SDK-Li
 | `Tab` | Complete a command or file name (press twice to list matches) |
 | `↑` `↓` | Previous and next command |
 | `→` | Accept the grey suggestion |
-| `Ctrl+C` / `Ctrl+L` | Cancel the line / clear the screen |
+| `Ctrl+C` / `Ctrl+L` | Cancel the line or stop a script / clear the screen |
 | `Ctrl+S` / `Ctrl+X` | Save / exit in `nano` |
 
 ## Build from source
@@ -180,7 +198,7 @@ Boot the new `votkaos.img` or `votkaos.iso` with your existing hard disk attache
 | `drivers/` | Screen, keyboard, clock, disk and VGA graphics |
 | `net/` | Network card drivers, IP/TCP stack, TLS (HTTPS), DHCP, DNS and HTTP |
 | `fs/` | File system |
-| `shell/` | Commands, line editor, `calc`, `vk` and the network commands |
+| `shell/` | Commands, line editor, `calc`, `vk`, the network commands and the script runner (`script*.c`, `runner.c`) |
 | `system/` | Setup, install and startup |
 | `lib/` | String functions |
 | `tools/` | `vkmirror.py` / `vkmirror.php` (optional mirror for `vk`) and `run-qemu.sh` |

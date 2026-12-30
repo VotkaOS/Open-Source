@@ -8,7 +8,7 @@ static const char smap[58] = {0,27,'!','@','#','$','%','^','&','*','(',')','_','
     0,'|','Z','X','C','V','B','N','M','<','>','?',0,'*',0,' '};
 
 /* returns 0 when no key is waiting */
-static int pollkey(void) {
+static int rawkey(void) {
     static int shift, ctrl, caps, ext;
     for (;;) {
         u8 st = inb(0x64);
@@ -35,5 +35,17 @@ static int pollkey(void) {
         if (caps && lower(c) >= 'a' && lower(c) <= 'z') c ^= 32;
         return ctrl ? K_CTRL + lower(c) : c;
     }
+}
+/* while a script is busy: keep the keys for later, Ctrl+C asks it to stop */
+static int stopkey, keyq[16], nkeyq;
+static void watchkeys(void) {
+    int k;
+    while ((k = rawkey())) { if (k == K_CTRL + 'c') stopkey = 1; else if (nkeyq < 16) keyq[nkeyq++] = k; }
+}
+static int pollkey(void) {
+    if (!nkeyq) return rawkey();
+    int k = keyq[0]; nkeyq--;
+    for (int i = 0; i < nkeyq; i++) keyq[i] = keyq[i + 1];
+    return k;
 }
 static int getkey(void) { int k; while (!(k = pollkey())) ; return k; }

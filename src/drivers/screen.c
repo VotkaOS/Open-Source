@@ -44,8 +44,12 @@ static void printn(int v) {
     while (n) putc_(b[--n]);
 }
 static void print2(int v) { putc_('0' + v / 10 % 10); putc_('0' + v % 10); }
+static int status, laststatus;               /* result of the running and of the previous command, 0 = fine */
+static int errto;                            /* errors go to: 0 the screen, 1 nowhere (2>/dev/null), 2 the output (2>&1) */
 static void err(const char *cmd, const char *what, const char *msg) {
-    char *c = capture; capture = 0;          /* errors always go to the screen */
+    status = 1;
+    if (errto == 1) return;
+    char *c = capture; if (!errto) capture = 0;
     print(cmd); print(": "); if (what) { print(what); print(": "); } print(msg); putc_('\n');
-    capture = c;
+    if (!errto) capture = c;
 }

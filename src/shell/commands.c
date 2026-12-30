@@ -2,7 +2,8 @@
 static const char *cmds[] = { "cal","cat","cd","chmod","clear","cp","date","df","du","echo","find","free","grep","halt",
     "head","help","hexdump","history","hostname","ls","man","mkdir","mv","nano","nl","poweroff","pwd","reboot","rev",
     "rm","rmdir","seq","shutdown","sleep","sort","stat","tac","tail","touch","tree","type","uname","uniq","uptime",
-    "wc","which","whoami","write","sync","install","passwd","timezone","snake","chess","calc","color","neofetch","vk","ifconfig","ping","nslookup","wget","curl", 0 };
+    "wc","which","whoami","write","sync","install","passwd","timezone","snake","chess","calc","color","neofetch","vk","ifconfig","ping","nslookup","wget","curl",
+    "run","sh","bat","test","printf","true","false", 0 };
 static const char *help[] = {
     "cal", "show this month", "cat", "cat FILE...  print files", "cd", "cd [DIR|-|~|..]", "chmod", "chmod 755 FILE",
     "clear", "clear the screen", "cp", "cp [-r] SRC DST", "date", "date and time", "df", "filesystem usage",
@@ -24,7 +25,10 @@ static const char *help[] = {
     "vk", "vk help  (install libraries: vk list, vk install NAME, vk install NAME -l LINK)",
     "ifconfig", "ifconfig [dhcp]  network card, IP address (connects on first use)", "ping", "ping [-c N] HOST",
     "nslookup", "nslookup HOST  find the IP address of a name", "wget", "wget http://URL [FILE]  save a file (4 KB max)",
-    "curl", "curl http://URL  print the answer", 0 };
+    "curl", "curl http://URL  print the answer",
+    "run", "run FILE [ARGS]  run a script: .vk .sh .bat  (Ctrl+C stops it)", "sh", "sh FILE [ARGS]  or  sh -c \"COMMANDS\"",
+    "bat", "bat FILE [ARGS]  run a Windows batch file", "test", "test 5 -gt 3 && echo yes   also [ -f FILE ]",
+    "printf", "printf \"%s has %d\\n\" NAME 5", "true", "does nothing, succeeds", "false", "does nothing, fails", 0 };
 
 static int iscmd(const char *s) { for (int i = 0; cmds[i]; i++) if (seq(cmds[i], s)) return 1; return 0; }
 
@@ -35,6 +39,11 @@ static int nhist;
 static void delay_sec(int n) {
     int last = daysec();
     while (n > 0) { int s = daysec(); if (s != last) { last = s; n--; } }
+}
+/* the same, but Ctrl+C ends it */
+static void sleep_sec(int n) {
+    int last = daysec();
+    while (n > 0 && !stopkey) { watchkeys(); int s = daysec(); if (s != last) { last = s; n--; } }
 }
 static void halt(void) { print("System halted. You can turn off the machine now.\n"); for (;;) __asm__ volatile("cli; hlt"); }
 
@@ -144,6 +153,8 @@ static void when(struct tm *t) {
 
 static void exec(int argc, char **argv, const char *in) {
     char *cmd = argv[0];
+    laststatus = status; status = 0;
+    if (sc && sc->lang == L_SH && sh_builtin(argc, argv, in)) return;
     /* collect options and plain arguments */
     char opt[128] = {0}; char *a[32]; int na = 0, num = 10; const char *pat = 0;
     int raw = seq(cmd, "echo") || seq(cmd, "write") || seq(cmd, "calc");
@@ -166,10 +177,13 @@ static void exec(int argc, char **argv, const char *in) {
     }
     else if (seq(cmd, "ls")) {
         int d = x ? resolve(x) : cwd;
-        if (d < 0) { err("ls", x, "no such file or directory"); return; }
         int l[MAXN], n = 1; l[0] = d;
-        if (fs[d].dir) n = list(d, l);
-        if (opt['a'] && fs[d].dir) print(opt['l'] ? ".\n..\n" : ".  ..  ");
+        if (na > 1) {                                   /* ls a.txt b.txt */
+            n = 0; d = 0;
+            for (int i = 0; i < na; i++) { int f = resolve(a[i]); if (f < 0) err("ls", a[i], "no such file or directory"); else l[n++] = f; }
+        } else if (d < 0) { err("ls", x, "no such file or directory"); return; }
+        else if (fs[d].dir) n = list(d, l);
+        if (opt['a'] && na < 2 && fs[d].dir) print(opt['l'] ? ".\n..\n" : ".  ..  ");
         for (int i = 0; i < n; i++) {
             int f = l[i];
             if (!opt['a'] && fs[f].name[0] == '.') continue;
@@ -252,7 +266,12 @@ static void exec(int argc, char **argv, const char *in) {
             if (s) { print(s); if (*s && s[slen(s) - 1] != '\n') putc_('\n'); }
         }
     }
-    else if (seq(cmd, "echo")) { for (int i = 0; i < na; i++) { if (i) putc_(' '); print(a[i]); } putc_('\n'); }
+    else if (seq(cmd, "echo")) {
+        int i = 0, nl = 1, esc = 0;
+        if (!sc || sc->lang != L_BAT) for (; i < na && (seq(a[i], "-n") || seq(a[i], "-e") || seq(a[i], "-ne") || seq(a[i], "-en")); i++) { if (!seq(a[i], "-e")) nl = 0; if (!seq(a[i], "-n")) esc = 1; }
+        for (int k = i; k < na; k++) { if (k > i) putc_(' '); if (esc) for (const char *s = a[k]; *s; ) s = put_escape(s); else print(a[k]); }
+        if (nl) putc_('\n');
+    }
     else if (seq(cmd, "write")) {
         if (!na) { err(cmd, 0, "usage: write FILE TEXT"); return; }
         int f = resolve(a[0]); if (f < 0) f = create(a[0], 0);
@@ -283,15 +302,15 @@ static void exec(int argc, char **argv, const char *in) {
             }
             for (int i = 0; i < n; i++) { int k = opt['r'] ? n - 1 - i : i; putline(ln[k], ll[k]); }
         }
-        else for (int i = 0; i < n; i++) {
+        else { status = 1; for (int i = 0; i < n; i++) {
             int m = slen(a[0]), hit = m == 0;
             for (int k = 0; k + m <= ll[i] && !hit; k++) {
                 int j = 0;
                 while (j < m && (opt['i'] ? lower(ln[i][k+j]) == lower(a[0][j]) : ln[i][k+j] == a[0][j])) j++;
                 hit = j == m;
             }
-            if (hit) { if (opt['n']) { printn(i + 1); putc_(':'); } putline(ln[i], ll[i]); }
-        }
+            if (hit) { status = 0; if (opt['n']) { printn(i + 1); putc_(':'); } putline(ln[i], ll[i]); }
+        } }
     }
     else if (seq(cmd, "wc")) {
         const char *s = source(cmd, x, in);
@@ -381,7 +400,14 @@ static void exec(int argc, char **argv, const char *in) {
         print("\n  \\ \\/ /   | . \\     Uptime: "); printn(u / 60); print(" min");
         print("\n   \\__/    |_|\\_\\    Disk: "); print(installed ? "installed" : "live (RAM)"); putc_('\n');
     }
+    else if (seq(cmd, "vk") && argc > 1 && endswith(argv[1], ".vk")) cmd_run(argc, argv, in);
+    else if (seq(cmd, "vk") && argc > 2 && seq(argv[1], "run") && endswith(argv[2], ".vk")) cmd_run(argc - 1, argv + 1, in);
     else if (seq(cmd, "vk")) vk_cmd(argc, argv);
+    else if (seq(cmd, "run") || seq(cmd, "sh") || seq(cmd, "bat")) cmd_run(argc, argv, in);
+    else if (seq(cmd, "test") || seq(cmd, "[") || seq(cmd, "[[")) cmd_test(argc, argv);
+    else if (seq(cmd, "printf")) cmd_printf(argc, argv);
+    else if (seq(cmd, "true")) ;
+    else if (seq(cmd, "false")) status = 1;
     else if (seq(cmd, "ifconfig")) cmd_ifconfig(x);
     else if (seq(cmd, "ping")) cmd_ping(na, a, opt['c']);
     else if (seq(cmd, "nslookup")) cmd_nslookup(x);
@@ -410,7 +436,7 @@ static void exec(int argc, char **argv, const char *in) {
         int from = na > 1 ? atoi_(a[0]) : 1, to = atoi_(a[na > 1]);
         for (int i = from; i <= to && i < from + 1000; i++) { printn(i); putc_('\n'); }
     }
-    else if (seq(cmd, "sleep")) delay_sec(x ? atoi_(x) : 0);
+    else if (seq(cmd, "sleep")) sleep_sec(x ? atoi_(x) : 0);
     else if (seq(cmd, "which") || seq(cmd, "type")) {
         if (x && iscmd(x)) { print(x); print(": shell builtin\n"); } else err(cmd, x, "not found");
     }
@@ -426,5 +452,6 @@ static void exec(int argc, char **argv, const char *in) {
         sync_(); outw(0x604, 0x2000); outw(0xB004, 0x2000); outw(0x4004, 0x3400); halt();
     }
     else if (seq(cmd, "halt")) { sync_(); halt(); }
-    else if (!validname(cmd) || !vk_run(cmd, argc, argv)) err(cmd, 0, "command not found");
+    else if (validname(cmd) && vk_run(cmd, argc, argv)) ;
+    else if (!script_try(argc, argv, in)) { err(cmd, 0, "command not found"); status = 127; }
 }

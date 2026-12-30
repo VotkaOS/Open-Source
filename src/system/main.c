@@ -10,6 +10,34 @@ static void first_boot(void) {
     mknode("bin", 0, 1); mknode("etc", 0, 1); mknode("tmp", 0, 1);
     int me = mknode(cfg.user, home, 1);
     fwrite_(mknode("readme.txt", me, 0), "Salam! Welcome to VotkaOS.\n", 0);
+    int ex = mknode("examples", me, 1);
+    fwrite_(mknode("hello.vk", ex, 0),
+        "# VotkaOS's own script language. Start it with: run hello.vk\n"
+        "ask name \"Your name? \"\n"
+        "if name == \"\" { let name = user }\n"
+        "color yellow\n"
+        "say \"Salam {name}!\"\n"
+        "color green\n"
+        "for i in 1..3 { say \"{i} x {i} = {i * i}\" }\n"
+        "$ echo This line comes from a shell command\n", 0);
+    fwrite_(mknode("hello.sh", ex, 0),
+        "#!/bin/sh\n"
+        "# sh hello.sh NAME\n"
+        "name=${1:-$USER}\n"
+        "echo \"Salam $name!\"\n"
+        "for i in 1 2 3; do\n"
+        "    echo \"$i x $i = $((i * i))\"\n"
+        "done\n", 0);
+    fwrite_(mknode("hello.bat", ex, 0),
+        "@echo off\n"
+        "rem bat hello.bat NAME\n"
+        "set name=%1\n"
+        "if \"%name%\"==\"\" set name=%USERNAME%\n"
+        "echo Salam %name%!\n"
+        "for /l %%i in (1,1,3) do (\n"
+        "    set /a n=%%i*%%i\n"
+        "    echo %%i x %%i = %n%\n"
+        ")\n", 0);
     if (disk_sectors >= 8192) {       /* empty drive: installs by itself; used drive: asks for ERASE */
         print("Drive found, installing VotkaOS on it...\n");
         install();
@@ -35,5 +63,5 @@ void kmain(void) {
     boot_sec = daysec();
     print("\nVotkaOS 0.6.1. Welcome "); print(cfg.user); print("! Type 'help'.\nGames: snake, chess\n\n");
     char line[256];
-    for (;;) { readline(line); run(line); sync_(); }
+    for (;;) { readline(line); stopkey = 0; run(line); sync_(); }
 }
