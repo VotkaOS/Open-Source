@@ -1,0 +1,41 @@
+name: build
+on: [push, pull_request]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [gcc, zig]
+    steps:
+      # SHA-256 repository: see the note in VotkaOS/libs/.github/workflows/check.yml
+      - name: Get the code
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          git fetch --no-tags --depth=1 origin "${{ github.event_name == 'pull_request' && github.ref || github.sha }}"
+          git checkout --detach FETCH_HEAD
+      - name: gcc (help/build.sh)
+        if: matrix.compiler == 'gcc'
+        working-directory: src
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q gcc-multilib
+          tr -d '\r' < ../help/build.sh | sh
+      - name: zig (the commands of help/build.bat)
+        if: matrix.compiler == 'zig'
+        working-directory: src
+        run: |
+          pip install ziglang==0.15.2
+          ZIG="python3 -m ziglang"; T="-target x86-freestanding-none -mcpu=i386"; L="-nostdlib -static -Wl,--build-id=none"
+          $ZIG cc $T -c boot.s -o boot.o
+          $ZIG cc $T $L -T boot.ld boot.o -o boot.elf
+          $ZIG cc $T -c entry.s -o entry.o
+          $ZIG cc $T -ffreestanding -fno-builtin -fno-pic -fno-stack-protector -fno-sanitize=undefined -fno-vectorize -fno-slp-vectorize -O2 -c kernel.c -o kernel.o
+          $ZIG cc $T $L -T linker.ld entry.o kernel.o -o kernel.elf
+          $ZIG run mkimage.c -lc
+      - name: Start it once in QEMU
+        working-directory: src
+        run: |
+          sudo apt-get install -y -q qemu-system-x86 || (sudo apt-get update -q && sudo apt-get install -y -q qemu-system-x86)
+          (sleep 15; echo "pmemsave 0xb8000 4000 screen.bin"; sleep 1; echo quit) | qemu-system-i386 -display none -monitor stdio -drive format=raw,file=votkaos.img,if=floppy -boot a -nic none > /dev/null
+          python3 -c "d=open('screen.bin','rb').read()[::2].decode('latin1'); print(d); assert 'VotkaOS setup' in d"

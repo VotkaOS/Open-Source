@@ -19,11 +19,13 @@ struct netmem {
     u8 rxf[2048];            /* the frame being handled */
     u8 txf[1600];            /* frame under construction by the caller */
     u8 rpf[1600];            /* replies sent from inside the receive path (ACK, ping, ARP) */
-    u8 tcpbuf[49152];        /* raw answer from the server (headers + body, or TLS records) */
+    u8 tcpbuf[262144];       /* raw answer from the server (headers + body, or TLS records) */
+    char req[12288];         /* the request being sent */
     struct tlsst tls;
     u8 vklsave[0x10000];     /* memory under a running plugin, put back when it ends */
 };
 #define nm ((struct netmem *)NETMEM)
+_Static_assert(sizeof(struct netmem) <= 0x100000, "NETMEM would run into the kernel copy at 0x400000");
 
 /* ---- millisecond clock from the PIT (no interrupts needed, just call ms() often) ---- */
 static u32 pit_last, ms_acc, msec;

@@ -68,9 +68,9 @@ static struct val vk_string(void) {
 
 /* ---- functions ---- */
 static struct val vk_keyname(int k) {
-    static const char *n[] = { "up", "down", "left", "right", "home", "end", "del" };
+    static const char *n[] = { "up", "down", "left", "right", "home", "end", "del", "pgup", "pgdn" };
     char c = k;
-    if (k >= K_UP && k <= K_DEL) return vstr(n[k - K_UP]);
+    if (k >= K_UP && k <= K_PGDN) return vstr(n[k - K_UP]);
     if (k == '\n') return vstr("enter");
     if (k == '\b') return vstr("backspace");
     if (k == '\t') return vstr("tab");

@@ -61,7 +61,7 @@ void kmain(void) {
     cwd = oldcwd = resolve("~");
     if (cwd < 0) cwd = oldcwd = 0;
     boot_sec = daysec();
-    print("\nVotkaOS 0.6.1. Welcome "); print(cfg.user); print("! Type 'help'.\nGames: snake, chess\n\n");
+    print("\nVotkaOS 0.7.0. Welcome "); print(cfg.user); print("! Type 'help'.\nGames: snake, chess\n\n");
     char line[256];
     for (;;) { readline(line); stopkey = 0; run(line); sync_(); }
 }

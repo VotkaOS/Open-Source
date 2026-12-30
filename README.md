@@ -5,7 +5,7 @@
 **A tiny operating system built from scratch in C and x86 assembly.**<br>
 Own bootloader · own shell · no GRUB · no Linux underneath
 
-![Version](https://img.shields.io/badge/version-0.6.1-brightgreen)
+![Version](https://img.shields.io/badge/version-0.7.0-brightgreen)
 ![Arch](https://img.shields.io/badge/arch-i386%20(BIOS)-blue)
 ![Language](https://img.shields.io/badge/language-C%20%2B%20ASM-orange)
 [![License](https://img.shields.io/badge/license-GPL--3.0-lightgrey)](LICENSE)
@@ -14,11 +14,22 @@ Own bootloader · own shell · no GRUB · no Linux underneath
 
 </div>
 
-## What’s new in VotkaOS 0.6.1
+## What’s new in VotkaOS 0.7.0
+
+- **Web browser:** `vk install firefox` gives you a text browser with tabs, forms, cookies, history and session restore. It is a plugin from [libs](https://github.com/VotkaOS/libs#firefox), not Mozilla's browser.
+- **Bigger, stronger plugins (API 2):** internet, folders, shell commands, 256-color graphics, mouse and sound, up to 64 KB of code. Old plugins still work. See [SDK-Libs](https://github.com/VotkaOS/SDK-Libs).
+- **Scripts:** `.sh`, Windows `.bat` and VotkaOS's own `.vk` language. See [SCRIPTS.md](SCRIPTS.md).
+- **More HTTPS sites:** servers with ECDSA certificates (GitHub, Wikipedia and many others) now work, and answers may be 256 KB instead of 36 KB.
+
+<details>
+<summary>Earlier: VotkaOS 0.6.1</summary>
+
 
 - **HTTPS:** TLS 1.2 (ECDHE with X25519, AES-128-GCM) is built in. `vk install NAME` now downloads straight from GitHub, with nothing running on the host computer. `wget` and `curl` accept `https://` links.
 - **Mirror is optional:** `vk mirror LINK/` still reads the library list from another place, but it is no longer needed.
 - **Honest limit:** the server certificate is not verified yet, so use a network you trust (see Limits).
+
+</details>
 
 <details>
 <summary>Earlier: VotkaOS 0.6.0</summary>
@@ -129,8 +140,8 @@ NAME [ARGS]                  run an installed library (or: vk run NAME)
 `vk` downloads straight from GitHub with VotkaOS’s own network (HTTPS), there is nothing to start on the host. HTTPS is encrypted but the server certificate is not checked yet, so use a network you trust. `vk mirror LINK/` reads the list from another place; [`src/tools/vkmirror.py`](src/tools/vkmirror.py) can serve a local copy for testing, details in [`src/tools/README.md`](src/tools/README.md). Example:
 
 ```
-vk install ascii
-ascii hello
+vk install firefox
+firefox example.com
 ```
 
 Want to write your own library? Use [SDK-Libs](https://github.com/VotkaOS/SDK-Libs).
@@ -209,7 +220,7 @@ Boot the new `votkaos.img` or `votkaos.iso` with your existing hard disk attache
 ## Limitations
 
 - Only IDE/ATA disks (primary master) are supported: no AHCI, NVMe or USB.
-- Up to 128 files and folders, 4 KB per file. A library (`.vkl`) is also at most 4 KB.
+- Up to 128 files and folders, 4 KB per file. A library (`.vkl`) can be 64 KB; it is stored in 4 KB parts and needs 8 MB of memory (API 1 libraries: 4 KB).
 - Network: IPv4 only, one TCP connection at a time, Intel e1000 and Realtek RTL8139 cards (no Wi-Fi). HTTPS is TLS 1.2 only and the server certificate is not verified yet, so someone who sits between VotkaOS and the server could change a plugin: use a network you trust.
 - The password only protects login. Files are not encrypted.
 - No automatic daylight saving time.

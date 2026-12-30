@@ -38,5 +38,6 @@ static inline void outw(u16 p, u16 v) { __asm__ volatile("outw %0,%1" :: "a"(v),
 #include "shell/script_vk.c"
 #include "shell/runner.c"
 #include "shell/commands.c"
+#include "shell/api.c"
 #include "shell/shell.c"
 #include "system/main.c"

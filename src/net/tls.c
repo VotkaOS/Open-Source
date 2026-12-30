@@ -1,4 +1,4 @@
-/* ---------- TLS 1.2 client: TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 with X25519 ----------
+/* ---------- TLS 1.2 client: TLS_ECDHE_(RSA|ECDSA)_WITH_AES_128_GCM_SHA256 with X25519 ----------
  * Encrypts and checks the integrity of everything after the handshake.
  * NOTE: the server's certificate is NOT verified yet, so this protects against people who only listen,
  * not against someone who actively sits between VotkaOS and the server. */
@@ -118,13 +118,15 @@ static const char *tls_handshake(const char *host) {
     u8 ch[512]; int o = 0;
     ch[o++] = 1; o += 3;
     ch[o++] = 3; ch[o++] = 3; memcpy(ch + o, cr, 32); o += 32; ch[o++] = 0;
-    put16(ch + o, 2); o += 2; ch[o++] = 0xC0; ch[o++] = 0x2F;
+    put16(ch + o, 4); o += 2; ch[o++] = 0xC0; ch[o++] = 0x2F; ch[o++] = 0xC0; ch[o++] = 0x2B;   /* RSA and ECDSA servers */
     ch[o++] = 1; ch[o++] = 0;
     int ext = o; o += 2;
     put16(ch + o, 0); put16(ch + o + 2, hl + 5); put16(ch + o + 4, hl + 3); ch[o + 6] = 0; put16(ch + o + 7, hl); memcpy(ch + o + 9, host, hl); o += 9 + hl;
-    put16(ch + o, 10); put16(ch + o + 2, 4); put16(ch + o + 4, 2); put16(ch + o + 6, 0x001D); o += 8;
+    put16(ch + o, 10); put16(ch + o + 2, 6); put16(ch + o + 4, 4); put16(ch + o + 6, 0x001D); put16(ch + o + 8, 0x0017); o += 10;   /* P-256 only because servers with an ECDSA certificate want to see it */
     put16(ch + o, 11); put16(ch + o + 2, 2); ch[o + 4] = 1; ch[o + 5] = 0; o += 6;
-    put16(ch + o, 13); put16(ch + o + 2, 8); put16(ch + o + 4, 6); put16(ch + o + 6, 0x0401); put16(ch + o + 8, 0x0501); put16(ch + o + 10, 0x0601); o += 12;
+    { static const u16 sig[] = { 0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601 };
+      put16(ch + o, 13); put16(ch + o + 2, 18); put16(ch + o + 4, 16); o += 6;
+      for (int i = 0; i < 8; i++) { put16(ch + o, sig[i]); o += 2; } }
     put16(ch + ext, o - ext - 2);
     put24(ch + 1, o - 4);
     sha_update(&th, ch, o);
@@ -142,7 +144,7 @@ static const char *tls_handshake(const char *host) {
             memcpy(sr, b + 2, 32);
             int sid = b[34];
             if (len < 35 + sid + 3) return "TLS: bad ServerHello";
-            if (get16(b + 35 + sid) != 0xC02F) return "TLS: the server does not offer ECDHE-RSA-AES128-GCM-SHA256";
+            if (get16(b + 35 + sid) != 0xC02F && get16(b + 35 + sid) != 0xC02B) return "TLS: the server does not offer ECDHE-AES128-GCM-SHA256";
             got_sh = 1;
         } else if (type == 12) {
             if (len < 36 || b[0] != 3 || get16(b + 1) != 0x001D || b[3] != 32) return "TLS: the server uses a key exchange VotkaOS does not know";

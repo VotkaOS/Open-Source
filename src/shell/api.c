@@ -1,0 +1,138 @@
+/* ---------- the functions a plugin may call (struct vk_api in vk.c, vkl.h in SDK-Libs) ---------- */
+static void a_putc(char c) { putc_(c); }
+static void a_setcolor(u8 c) { color = c; }
+static int  a_getkey(void) { return getkey(); }
+static int  a_pollkey(void) { return pollkey(); }
+static int  a_fread(const char *path, char *buf, int max) {
+    int f = resolve(path);
+    if (f < 0 || fs[f].dir || max < 1) return -1;
+    int n = fs[f].size < max - 1 ? fs[f].size : max - 1;
+    memcpy(buf, fs[f].data, n); buf[n] = 0;
+    return n;
+}
+static int a_fwrite(const char *path, const char *buf, int len, int append) {
+    int f = resolve(path);
+    if (f < 0) f = create(path, 0);
+    if (f < 0 || fs[f].dir || len < 0) return -1;
+    int n = append ? fs[f].size : 0;
+    if (n + len > DATAN - 1) return -1;
+    memcpy(fs[f].data + n, buf, len); n += len;
+    fs[f].data[n] = 0; fs[f].size = n; now(&fs[f].mtime);
+    return 0;
+}
+static int  a_fexists(const char *path) { int f = resolve(path); return f < 0 ? 0 : fs[f].dir ? 2 : 1; }
+static void a_cell(int x, int y, char c, u8 col) { if (x >= 0 && x < W && y >= 0 && y < H) cell(x, y, c, col); }
+
+/* ---- API 2: network ---- */
+static const char *a_http(struct vk_http *r) { const char *e = http_do(r); stopkey = 0; return e; }
+static const char *a_tcp_open(const char *host, int port) {
+    u32 ip; net_enter();
+    if (port < 1 || port > 65535) return "bad port";
+    if (!net_up && !net_start(0)) return "no network";
+    const char *e = dns_resolve(host, &ip);
+    return e ? e : tcp_open(ip, port, nm->tcpbuf, sizeof nm->tcpbuf);
+}
+static const char *a_tcp_send(const void *d, int n) { return t.state == TS_OPEN ? tcp_send(d, n) : "not connected"; }
+/* bytes received, 0 = nothing came in time, -1 = the connection is closed */
+static int a_tcp_recv(void *buf, int max, int wait) {
+    u32 start = ms();
+    for (;;) {
+        net_poll();
+        if (t.rlen) {
+            int n = t.rlen < max ? t.rlen : max;
+            memcpy(buf, t.rbuf, n); memmove(t.rbuf, t.rbuf + n, t.rlen - n); t.rlen -= n;
+            return n;
+        }
+        if (t.fin || t.state != TS_OPEN) return -1;
+        if (ms() - start >= (u32)wait) return 0;
+    }
+}
+/* ---- files ---- */
+static int file_info(int f, struct vk_file *o) {
+    struct tm *m = &fs[f].mtime;
+    scopy(o->name, fs[f].name, 32); o->size = fs[f].size; o->isdir = fs[f].dir; o->mode = fs[f].mode;
+    o->time.year = m->year; o->time.mon = m->mon; o->time.day = m->day; o->time.h = m->h; o->time.m = m->m; o->time.s = m->s;
+    return 1;
+}
+static int a_readdir(const char *path, int i, struct vk_file *o) {
+    int d = resolve(path), l[MAXN];
+    if (d < 0 || !fs[d].dir || i < 0 || i >= list(d, l)) return 0;
+    return file_info(l[i], o);
+}
+static int a_stat(const char *path, struct vk_file *o) { int f = resolve(path); return f < 0 ? 0 : file_info(f, o); }
+static int a_remove(const char *path) {                     /* a file or an empty folder */
+    int f = resolve(path);
+    if (f <= 0 || has_children(f) || inside(cwd, f)) return -1;
+    fs[f].used = 0; return 0;
+}
+static int a_mkdir(const char *path) { return resolve(path) >= 0 || create(path, 1) < 0 ? -1 : 0; }
+static int a_rename(const char *from, const char *to) {
+    char name[NAMEN]; int f = resolve(from), p = parent_of(to, name);
+    if (f <= 0 || p < 0 || !*name || resolve(to) >= 0 || (fs[f].dir && inside(p, f))) return -1;
+    fs[f].parent = p; scopy(fs[f].name, name, NAMEN); return 0;
+}
+/* ---- system ---- */
+/* runs a shell line. out = 0: its output goes to the screen. Returns the status, 0 = fine */
+static int a_run(const char *line, char *out, int max) {
+    int m = pooln; u8 col = color; char *b = out ? palloc() : 0;
+    if (out && !b) return -1;
+    struct cap c = { capture, caplen };
+    if (b) cap_begin(b);
+    run(line);
+    if (b) { cap_end(c); scopy(out, b, max); }
+    pooln = m; color = col; stopkey = 0; npit_init();       /* a game may have changed the timer */
+    return status;
+}
+static const char *a_env(int what) {
+    static char p[256];
+    if (what == 0) return cfg.user;
+    if (what == 1) return cfg.host;
+    if (what == 2) { fullpath(cwd, p); return p; }
+    return "";
+}
+static void a_wait(int n) { u32 s = ms(); while (n > 0 && ms() - s < (u32)n) ; }
+static void a_now(struct vk_time *o) { struct tm m; now(&m); o->year = m.year; o->mon = m.mon; o->day = m.day; o->h = m.h; o->m = m.m; o->s = m.s; }
+static u32 a_random(void) { return sc_random() << 1 ^ sc_random(); }
+static void a_gotoxy(int x, int y) { if (x >= 0 && x < W && y >= 0 && y < H) { cx = x; cy = y; cursor(); } }
+static int a_getcell(int x, int y) { return x >= 0 && x < W && y >= 0 && y < H ? vga[y * W + x] : 0; }
+/* ---- graphics, mouse, sound ---- */
+static int api_gfx;
+static int a_gfx(int on) {
+    if (on && !api_gfx) {                                   /* colors: rrrgggbb */
+        gfx_on(); api_gfx = 1;
+        outb(0x3C8, 0); for (int i = 0; i < 256; i++) { outb(0x3C9, (i >> 5) * 9); outb(0x3C9, (i >> 2 & 7) * 9); outb(0x3C9, (i & 3) * 21); }
+        memset((void *)0xA0000, 0, 64000);
+    } else if (!on && api_gfx) { gfx_off(); api_gfx = 0; clear(); }
+    return 1;
+}
+static void a_present(const u8 *px) { if (api_gfx) memcpy((void *)0xA0000, px, 64000); }
+static void a_palette(int first, int n, const u8 *rgb) {
+    if (first < 0 || n < 0 || first + n > 256) return;
+    outb(0x3C8, first); for (int i = 0; i < n * 3; i++) outb(0x3C9, rgb[i] >> 2);
+}
+static const u8 *a_font(void) { if (!api_gfx) fontio(1); return font; }
+static int a_mouse(struct vk_mouse *o) {
+    static int failed; if (o == 0) { failed = 0; return 0; }
+    if (!mouse_on && (failed || !mouse_start())) { failed = 1; return 0; }
+    int k; while ((k = rawkey())) if (nkeyq < 16) keyq[nkeyq++] = k;     /* keys arrive on the same wire */
+    o->x = mouse_x; o->y = mouse_y; o->buttons = mouse_btn; return 1;
+}
+static void a_beep(int hz, int n) {                         /* PC speaker */
+    if (hz >= 20 && hz <= 20000) {
+        u32 d = 1193182u / hz;
+        outb(0x43, 0xB6); outb(0x42, d); outb(0x42, d >> 8); outb(0x61, inb(0x61) | 3);
+    }
+    a_wait(n); outb(0x61, inb(0x61) & 0xFC);
+}
+/* whatever the plugin left switched on */
+static void api_cleanup(void) {
+    a_gfx(0); mouse_stop(); a_mouse(0); outb(0x61, inb(0x61) & 0xFC); tcp_close();
+    color = textcolor; stopkey = 0;
+}
+static const struct vk_api vkapi = {
+    VKL_API, VK_OSVER, print, a_putc, printn, a_setcolor, clear, a_getkey, a_pollkey, ask,
+    a_fread, a_fwrite, a_fexists, daysec, delay_sec, a_cell,
+    a_http, a_tcp_open, a_tcp_send, a_tcp_recv, tcp_close, a_readdir, a_stat, a_remove, a_mkdir, a_rename, sync_,
+    a_run, a_env, ms, a_wait, a_now, a_random, a_gotoxy, a_getcell,
+    a_gfx, a_present, a_palette, a_font, a_mouse, a_beep
+};

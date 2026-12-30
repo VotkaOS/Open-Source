@@ -5,7 +5,7 @@ static void print_ip(u32 ip) {
 static int need_net(const char *cmd) {
     net_enter();
     if (net_up) return 1;
-    if (net_start(1)) return 1;
+    if (net_start(!capture)) return 1;
     err(cmd, 0, "network is not available");
     return 0;
 }

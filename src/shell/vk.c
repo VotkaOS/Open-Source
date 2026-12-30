@@ -2,18 +2,24 @@
  *
  *   vk list | info NAME | install NAME [-f] | install [NAME] -l LINK | update | remove NAME | installed | run NAME
  *
- * A plugin is a small flat binary (*.vkl, max 4 KB) built with SDK-Libs. It is stored in /lib,
- * loaded at VKL_BASE and called with a table of kernel functions (struct vk_api).
+ * A plugin is a flat binary (*.vkl) built with SDK-Libs. It is stored in /lib and called with a table of
+ * kernel functions (struct vk_api).
+ *   API 1: max 4 KB, loaded at 0x200000, 64 KB of memory.
+ *   API 2: max 64 KB, loaded at 0x700000, 768 KB of memory. A file holds 4 KB, so it is kept as
+ *          /lib/NAME.vkl, /lib/NAME.v1, /lib/NAME.v2 ...
  * Downloads use VotkaOS's own network stack (net/): network card, DHCP, DNS, TCP and HTTP.
  * The list of approved plugins is the table in the README.md of github.com/VotkaOS/libs.
  */
-#define VK_OSVER   ((0u << 16) | (6u << 8) | 1u)          /* 0.6.1 */
+#define VK_OSVER   ((0u << 16) | (7u << 8) | 0u)          /* 0.7.0 */
 #define VK_LIBS    "https://raw.githubusercontent.com/VotkaOS/libs/main/"
 #define VKL_MAGIC  0x314C4B56u                              /* "VKL1" */
-#define VKL_API    1u
+#define VKL_API    2u                                       /* newest; API 1 plugins still work */
 #define VKL_BASE   0x200000u
 #define VKL_MEM    0x10000u                                 /* image + bss must fit here */
-#define VKL_MAX    DATAN                                    /* a plugin lives in one file */
+#define VKL_MAX    DATAN                                    /* an API 1 plugin lives in one file */
+#define VKL2_BASE  0x700000u                                /* after SCMEM (script.c) */
+#define VKL2_MEM   0xC0000u
+#define VKL2_MAX   65536
 #define IDX_MAX    16384
 
 struct vkl_header {
@@ -23,8 +29,13 @@ struct vkl_header {
     u32 min_os;             /* same packing */
     u32 entry;              /* absolute address of vkl_main (the image is linked at VKL_BASE) */
     char desc[48];
-    u32 reserved[3];
+    u32 end;                /* API 2: address after the last byte of the file */
+    u32 reserved[2];
 };
+
+struct vk_time { int year, mon, day, h, m, s; };
+struct vk_file { char name[32]; int size, isdir, mode; struct vk_time time; };
+struct vk_mouse { int x, y, buttons; };
 
 /* what a plugin may call; keep in sync with SDK-Libs/include/vkl.h */
 struct vk_api {
@@ -43,38 +54,37 @@ struct vk_api {
     int  (*seconds)(void);
     void (*sleep)(int sec);
     void (*cell)(int x, int y, char c, u8 col);
+    /* ---- since API 2 ---- */
+    const char *(*http)(struct vk_http *r);
+    const char *(*tcp_open)(const char *host, int port);
+    const char *(*tcp_send)(const void *data, int len);
+    int  (*tcp_recv)(void *buf, int max, int wait_ms);
+    void (*tcp_close)(void);
+    int  (*readdir)(const char *path, int index, struct vk_file *out);
+    int  (*stat)(const char *path, struct vk_file *out);
+    int  (*remove)(const char *path);
+    int  (*mkdir)(const char *path);
+    int  (*rename)(const char *from, const char *to);
+    void (*sync)(void);
+    int  (*run)(const char *command, char *out, int max);
+    const char *(*env)(int what);
+    u32  (*ms)(void);
+    void (*wait)(int ms);
+    void (*now)(struct vk_time *out);
+    u32  (*random)(void);
+    void (*gotoxy)(int x, int y);
+    int  (*getcell)(int x, int y);
+    int  (*gfx)(int on);
+    void (*present)(const u8 *pixels);
+    void (*palette)(int first, int count, const u8 *rgb);
+    const u8 *(*font)(void);
+    int  (*mouse)(struct vk_mouse *out);
+    void (*beep)(int hz, int ms);
 };
 
-static void delay_sec(int n);       /* commands.c */
-
-static void a_putc(char c) { putc_(c); }
-static void a_setcolor(u8 c) { color = c; }
-static int  a_getkey(void) { return getkey(); }
-static int  a_pollkey(void) { return pollkey(); }
-static int a_fread(const char *path, char *buf, int max) {
-    int f = resolve(path);
-    if (f < 0 || fs[f].dir || max < 1) return -1;
-    int n = fs[f].size < max - 1 ? fs[f].size : max - 1;
-    memcpy(buf, fs[f].data, n); buf[n] = 0;
-    return n;
-}
-static int a_fwrite(const char *path, const char *buf, int len, int append) {
-    int f = resolve(path);
-    if (f < 0) f = create(path, 0);
-    if (f < 0 || fs[f].dir || len < 0) return -1;
-    int n = append ? fs[f].size : 0;
-    if (n + len > DATAN - 1) return -1;
-    memcpy(fs[f].data + n, buf, len); n += len;
-    fs[f].data[n] = 0; fs[f].size = n; now(&fs[f].mtime);
-    return 0;
-}
-static int a_fexists(const char *path) { int f = resolve(path); return f < 0 ? 0 : fs[f].dir ? 2 : 1; }
-static void a_cell(int x, int y, char c, u8 col) { if (x >= 0 && x < W && y >= 0 && y < H) cell(x, y, c, col); }
-
-static const struct vk_api vkapi = {
-    VKL_API, VK_OSVER, print, a_putc, printn, a_setcolor, clear, a_getkey, a_pollkey, ask,
-    a_fread, a_fwrite, a_fexists, daysec, delay_sec, a_cell
-};
+static const struct vk_api vkapi;                           /* shell/api.c */
+static int a_fwrite(const char *path, const char *buf, int len, int append);
+static int a_fexists(const char *path);
 
 /* ---------- small helpers ---------- */
 static int validname(const char *s) {
@@ -221,9 +231,15 @@ static const char *vkl_check(const u8 *d, int n) {
     const struct vkl_header *h = (const struct vkl_header *)d;
     if (n < (int)sizeof *h) return "not a VotkaOS plugin (too small)";
     if (h->magic != VKL_MAGIC) return "not a VotkaOS plugin (bad magic)";
-    if (h->api != VKL_API) return "plugin was built for another API version";
+    if (h->api < 1 || h->api > VKL_API) return "plugin was built for a newer API, update VotkaOS";
     if (!validname(h->name)) return "bad plugin name";
-    if (h->entry < VKL_BASE + sizeof *h || h->entry >= VKL_BASE + n) return "bad entry point";
+    u32 base = h->api == 1 ? VKL_BASE : VKL2_BASE;
+    if (h->api > 1) {                                       /* n may be just the first part */
+        u32 size = h->end - base;
+        if (h->end < base || size > VKL2_MAX || (int)size < n || (n < DATAN && (int)size != n)) return "damaged plugin (wrong size)";
+        n = size;
+    } else if (n > VKL_MAX) return "plugin is too big";
+    if (h->entry < base + sizeof *h || h->entry >= base + n) return "bad entry point";
     if (h->min_os > VK_OSVER) return "needs a newer VotkaOS";
     return 0;
 }
@@ -237,6 +253,32 @@ static u32 installed_ver(const char *name) {
     int f = lib_node(name);
     if (f < 0 || vkl_check((u8 *)fs[f].data, fs[f].size)) return 0;
     return ((struct vkl_header *)fs[f].data)->version;
+}
+/* part k of a plugin: NAME.vkl, NAME.v1, NAME.v2 ... */
+static void part_path(char *p, const char *name, int k) {
+    scopy(p, "/lib/", 40); scat(p, name, 40);
+    if (!k) { scat(p, ".vkl", 40); return; }
+    char n[8] = ".v"; port_str(n + 2, k); scat(p, n, 40);
+}
+static void drop_parts(const char *name, int from) {
+    for (int k = from; k < VKL2_MAX / DATAN; k++) { char p[40]; part_path(p, name, k); int f = resolve(p); if (f >= 0 && !fs[f].dir) fs[f].used = 0; }
+}
+/* API 2 plugins need 8 MB of memory; the BIOS keeps the size in the CMOS */
+static int big_memory(void) { return (cmos(0x31) << 8 | cmos(0x30)) >= (int)((VKL2_BASE + VKL2_MEM - 0x100000u) / 1024); }
+/* writes the plugin into /lib; keeps the old one when there is no room */
+static int save_parts(const char *name, const u8 *d, int n) {
+    int need = (n + DATAN - 1) / DATAN, room = 0;
+    for (int i = 1; i < MAXN; i++) room += !fs[i].used;
+    for (int k = 0; k < VKL2_MAX / DATAN; k++) { char p[40]; part_path(p, name, k); room += resolve(p) >= 0; }
+    if (room < need) return 0;
+    drop_parts(name, 0);
+    for (int k = 0; k < need; k++) {
+        char p[40]; part_path(p, name, k);
+        int f = create(p, 0), len = n - k * DATAN; if (len > DATAN) len = DATAN;
+        if (f < 0) { drop_parts(name, 0); return 0; }
+        memcpy(fs[f].data, d + k * DATAN, len); fs[f].size = len; fs[f].mode = 0755;
+    }
+    return 1;
 }
 /* db lines: "name approved|link\n" */
 static void db_set(const char *name, const char *kind) {
@@ -269,6 +311,7 @@ static const char *db_kind(const char *name) {
 }
 
 /* ---------- run a plugin ---------- */
+static void api_cleanup(void);                              /* shell/api.c */
 static int vk_run(const char *name, int argc, char **argv) {
     int f = lib_node(name);
     if (f < 0) return 0;
@@ -276,11 +319,27 @@ static int vk_run(const char *name, int argc, char **argv) {
     if (e) { vk_err(name, e); return 1; }
     const struct vkl_header *h = (const struct vkl_header *)fs[f].data;
     u32 entry = h->entry;
+    static int running;
+    if (running) { vk_err(name, "another plugin is still running"); return 1; }
+    if (h->api > 1) {
+        if (!big_memory()) { vk_err(name, "needs a machine with 8 MB of memory"); return 1; }
+        int size = h->end - VKL2_BASE;
+        memset((void *)VKL2_BASE, 0, VKL2_MEM);
+        for (int k = 0; k * DATAN < size; k++) {
+            char p[40]; part_path(p, name, k); int g = resolve(p), len = size - k * DATAN; if (len > DATAN) len = DATAN;
+            if (g < 0 || fs[g].size != len) { vk_err(name, "a part of the plugin is missing, install it again"); return 1; }
+            memcpy((void *)(VKL2_BASE + k * DATAN), fs[g].data, len);
+        }
+        int (*big)(const struct vk_api *, int, char **) = (int (*)(const struct vk_api *, int, char **))entry;
+        npit_init(); running = 1; status = big(&vkapi, argc, argv) & 255; running = 0;
+        api_cleanup();
+        return 1;
+    }
     memcpy(nm->vklsave, (void *)VKL_BASE, VKL_MEM);        /* the plugin area overlaps kernel memory: put it back afterwards */
     memset((void *)VKL_BASE, 0, VKL_MEM);
     memcpy((void *)VKL_BASE, fs[f].data, fs[f].size);
     int (*main_)(const struct vk_api *, int, char **) = (int (*)(const struct vk_api *, int, char **))entry;
-    main_(&vkapi, argc, argv);
+    running = 1; main_(&vkapi, argc, argv); running = 0;
     memcpy((void *)VKL_BASE, nm->vklsave, VKL_MEM);
     return 1;
 }
@@ -321,22 +380,21 @@ static void vk_install(const char *name, const char *link, int force) {
         if (!confirm("YES")) { print("Cancelled.\n"); return; }
     }
     print("Downloading "); print(url); putc_('\n');
-    int n = 0;
-    const char *e = vk_fetch(url, dl, VKL_MAX, &n);
+    int n = 0, big = big_memory();
+    u8 *d = big ? (u8 *)VKL2_BASE : dl;                     /* the plugin area is free now */
+    const char *e = vk_fetch(url, d, big ? VKL2_MAX : VKL_MAX, &n);
     putc_('\n');
     if (e) { vk_err(name, e); return; }
-    e = vkl_check(dl, n);
+    e = vkl_check(d, n);
+    if (!e && ((const struct vkl_header *)d)->api > 1 && ((const struct vkl_header *)d)->end - VKL2_BASE != (u32)n) e = "the download is not complete";
     if (e) { vk_err(name, e); return; }
-    const struct vkl_header *h = (const struct vkl_header *)dl;
+    const struct vkl_header *h = (const struct vkl_header *)d;
     char real[16]; scopy(real, h->name, 16);
     if (name && !seq(real, name)) { vk_err(name, "the file is a different plugin (its name is not the same)"); return; }
     if (en && h->version != en->ver) {
         color = 0x0E; print("Note: file version "); print_ver(h->version); print(" differs from the list ("); print_ver(en->ver); print(")\n"); color = textcolor;
     }
-    char p[40] = "/lib/"; scat(p, real, 40); scat(p, ".vkl", 40);
-    int f = resolve(p); if (f < 0) f = create(p, 0);
-    if (f < 0 || fs[f].dir) { vk_err(real, "no free space in the filesystem"); return; }
-    memcpy(fs[f].data, dl, n); fs[f].size = n; fs[f].mode = 0755; now(&fs[f].mtime);
+    if (!save_parts(real, d, n)) { vk_err(real, "no free space in the filesystem"); return; }
     db_set(real, kind);
     print("Installed "); print(real); putc_(' '); print_ver(h->version);
     print(seq(kind, "link") ? "  [unverified]\n" : "\n");
@@ -346,7 +404,7 @@ static void vk_install(const char *name, const char *link, int force) {
 static void vk_remove(const char *name) {
     int f = validname(name) ? lib_node(name) : -1;
     if (f < 0) { vk_err(name, "not installed"); return; }
-    fs[f].used = 0; db_set(name, 0);
+    drop_parts(name, 0); db_set(name, 0);
     print("Removed "); print(name); putc_('\n');
 }
 

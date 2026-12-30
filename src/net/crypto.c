@@ -256,7 +256,7 @@ struct tlsst {
     int closed, over;
     int consume;                     /* size of the handshake message handed out last */
     int srvlen; u8 srv[20000];       /* handshake messages from the server, being assembled */
-    int plen; u8 plain[36000];       /* decrypted application data */
+    int plen; u8 plain[262144];       /* decrypted application data */
     u8 sbuf[16700];                  /* record being sent */
 };
 
