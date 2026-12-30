@@ -1,8 +1,8 @@
 /* ---------- the functions a plugin may call (struct vk_api in vk.c, vkl.h in SDK-Libs) ---------- */
 static void a_putc(char c) { putc_(c); }
 static void a_setcolor(u8 c) { color = c; }
-static int  a_getkey(void) { return getkey(); }
-static int  a_pollkey(void) { return pollkey(); }
+static int  a_getkey(void) { int k; if (vid_kind != 2) return getkey(); while (!(k = pollkey())) vid_refresh(); return k; }
+static int  a_pollkey(void) { vid_refresh(); return pollkey(); }
 static int  a_fread(const char *path, char *buf, int max) {
     int f = resolve(path);
     if (f < 0 || fs[f].dir || max < 1) return -1;
@@ -90,7 +90,7 @@ static const char *a_env(int what) {
     if (what == 2) { fullpath(cwd, p); return p; }
     return "";
 }
-static void a_wait(int n) { u32 s = ms(); while (n > 0 && ms() - s < (u32)n) ; }
+static void a_wait(int n) { u32 s = ms(); while (n > 0 && ms() - s < (u32)n) vid_refresh(); }
 static void a_now(struct vk_time *o) { struct tm m; now(&m); o->year = m.year; o->mon = m.mon; o->day = m.day; o->h = m.h; o->m = m.m; o->s = m.s; }
 static u32 a_random(void) { return sc_random() << 1 ^ sc_random(); }
 static void a_gotoxy(int x, int y) { if (x >= 0 && x < W && y >= 0 && y < H) { cx = x; cy = y; cursor(); } }
@@ -105,7 +105,7 @@ static int a_gfx(int on) {
     } else if (!on && api_gfx) { gfx_off(); api_gfx = 0; clear(); }
     return 1;
 }
-static void a_present(const u8 *px) { if (api_gfx) memcpy((void *)0xA0000, px, 64000); }
+static void a_present(const u8 *px) { if (api_gfx && !vid_kind) memcpy((void *)0xA0000, px, 64000); }
 static void a_palette(int first, int n, const u8 *rgb) {
     if (first < 0 || n < 0 || first + n > 256) return;
     outb(0x3C8, first); for (int i = 0; i < n * 3; i++) outb(0x3C9, rgb[i] >> 2);
@@ -114,7 +114,7 @@ static const u8 *a_font(void) { if (!api_gfx) fontio(1); return font; }
 static int a_mouse(struct vk_mouse *o) {
     static int failed; if (o == 0) { failed = 0; return 0; }
     if (!mouse_on && (failed || !mouse_start())) { failed = 1; return 0; }
-    int k; while ((k = rawkey())) if (nkeyq < 16) keyq[nkeyq++] = k;     /* keys arrive on the same wire */
+    int k; while ((k = rawkey())) addkey(k);                /* keys arrive on the same wire */
     o->x = mouse_x; o->y = mouse_y; o->buttons = mouse_btn; return 1;
 }
 static void a_beep(int hz, int n) {                         /* PC speaker */
@@ -124,9 +124,46 @@ static void a_beep(int hz, int n) {                         /* PC speaker */
     }
     a_wait(n); outb(0x61, inb(0x61) & 0xFC);
 }
+/* API 3: v->w, v->h = wanted size (0 = back to text). 0 = this video card is not supported */
+static int a_video(struct vk_video *v) {
+    if (!v || !v->w) { video_off(); return 1; }
+    a_gfx(0);
+    if (!video_on(v->w, v->h)) return 0;
+    v->w = vid_w; v->h = vid_h; v->pitch = vid_pitch; v->pixels = vid_fb;
+    return 1;
+}
+/* the memory above the plugin area, nobody else uses it */
+static void *a_memory(int *size) {
+    u32 top = 0x100000u + (u32)(cmos(0x31) << 8 | cmos(0x30)) * 1024u, high = (u32)(cmos(0x35) << 8 | cmos(0x34)) * 65536u;
+    if (high) top = 0x1000000u + high;
+    u32 from = VKL2_BASE + VKL2_MEM; top -= 0x40000u;       /* the BIOS keeps tables at the very end */
+    if (top > 0x7F000000u) top = 0x7F000000u;
+    *size = top > from ? top - from : 0;
+    return (void *)from;
+}
+static int a_pointer(struct vk_pointer *p) {
+    static int failed; if (!p) { failed = 0; return 0; }
+    if (!mouse_on && (failed || !mouse_start())) { failed = 1; return 0; }
+    int k; while ((k = rawkey())) addkey(k);
+    p->dx = mouse_dx; p->dy = mouse_dy; p->wheel = mouse_wheel; p->buttons = mouse_btn;
+    mouse_dx = mouse_dy = mouse_wheel = 0; return 1;
+}
+/* mouse in the shell: on 1 / 0, or -1 = only tell. Kept in /etc/mouse. Returns on | speed << 1, or -1 = no mouse */
+static int a_sysmouse(int on, int speed) {
+    char s[16] = "off ", n[12];
+    if (on >= 0) {
+        if (on) scopy(s, "on ", 16);
+        scat(s, itos(speed < 1 ? 5 : speed > 20 ? 20 : speed, n), 16); scat(s, "\n", 16);
+        mouse_setup(s);
+        if (on && !sysmouse) return -1;
+        if (resolve("/etc") < 0) create("/etc", 1);
+        a_fwrite("/etc/mouse", s, slen(s), 0);
+    }
+    return sysmouse | mouse_speed << 1;
+}
 /* whatever the plugin left switched on */
 static void api_cleanup(void) {
-    a_gfx(0); mouse_stop(); a_mouse(0); outb(0x61, inb(0x61) & 0xFC); tcp_close();
+    video_off(); a_gfx(0); if (!sysmouse) mouse_stop(); a_mouse(0); a_pointer(0); mouse_dx = mouse_dy = mouse_wheel = 0; pt_btn = mouse_btn; outb(0x61, inb(0x61) & 0xFC); tcp_close();
     color = textcolor; stopkey = 0;
 }
 static const struct vk_api vkapi = {
@@ -134,5 +171,6 @@ static const struct vk_api vkapi = {
     a_fread, a_fwrite, a_fexists, daysec, delay_sec, a_cell,
     a_http, a_tcp_open, a_tcp_send, a_tcp_recv, tcp_close, a_readdir, a_stat, a_remove, a_mkdir, a_rename, sync_,
     a_run, a_env, ms, a_wait, a_now, a_random, a_gotoxy, a_getcell,
-    a_gfx, a_present, a_palette, a_font, a_mouse, a_beep
+    a_gfx, a_present, a_palette, a_font, a_mouse, a_beep,
+    a_video, a_memory, a_pointer, a_sysmouse
 };

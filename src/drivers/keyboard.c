@@ -8,15 +8,18 @@ static const char smap[58] = {0,27,'!','@','#','$','%','^','&','*','(',')','_','
     0,'|','Z','X','C','V','B','N','M','<','>','?',0,'*',0,' '};
 
 /* PS/2 mouse: only on while a plugin wants it. Position in 320x200, text cell = x / 4, y / 8 */
-static int mouse_on, mouse_x = 160, mouse_y = 100, mouse_btn, mouse_n;
+static int mouse_on, mouse_x = 160, mouse_y = 100, mouse_btn, mouse_n, mouse_len = 3;
+static int mouse_dx, mouse_dy, mouse_wheel;                /* movement since somebody asked */
 static void mouse_byte(u8 b) {
-    static u8 p[3];
+    static u8 p[4];
     if (!mouse_on || (!mouse_n && !(b & 8))) return;        /* bit 3 is always set in the first byte */
     p[mouse_n++] = b;
-    if (mouse_n < 3) return;
+    if (mouse_n < mouse_len) return;
     mouse_n = 0; mouse_btn = p[0] & 7;
+    if (mouse_len == 4) mouse_wheel += (signed char)(p[3] << 4) >> 4;
     if (p[0] & 0xC0) return;
-    mouse_x += p[1] - (p[0] & 0x10 ? 256 : 0); mouse_y -= p[2] - (p[0] & 0x20 ? 256 : 0);
+    int dx = p[1] - (p[0] & 0x10 ? 256 : 0), dy = p[2] - (p[0] & 0x20 ? 256 : 0);
+    mouse_dx += dx; mouse_dy -= dy; mouse_x += dx; mouse_y -= dy;
     mouse_x = mouse_x < 0 ? 0 : mouse_x > 319 ? 319 : mouse_x;
     mouse_y = mouse_y < 0 ? 0 : mouse_y > 199 ? 199 : mouse_y;
 }
@@ -29,7 +32,11 @@ static int mouse_start(void) {
     ps2_out(0x64, 0xA8); ps2_out(0x64, 0x20);
     int c = ps2_in(); if (c < 0) return 0;
     ps2_out(0x64, 0x60); ps2_out(0x60, c & ~0x22);          /* mouse clock on, no interrupts: we poll */
-    if (!mouse_cmd(0xF6) || !mouse_cmd(0xF4)) return 0;
+    if (!mouse_cmd(0xF6)) return 0;
+    static const u8 knock[] = { 0xF3, 200, 0xF3, 100, 0xF3, 80 };           /* this sequence switches the wheel on */
+    for (int i = 0; i < 6; i++) mouse_cmd(knock[i]);
+    mouse_len = mouse_cmd(0xF2) && ps2_in() == 3 ? 4 : 3;
+    if (!mouse_cmd(0xF4)) return 0;
     mouse_n = mouse_btn = 0; mouse_on = 1; return 1;
 }
 static void mouse_stop(void) { if (mouse_on) { mouse_on = 0; mouse_cmd(0xF5); } }
@@ -66,10 +73,12 @@ static int rawkey(void) {
     }
 }
 /* while a script is busy: keep the keys for later, Ctrl+C asks it to stop */
-static int stopkey, keyq[16], nkeyq;
+#define KEYQ 512
+static int stopkey, keyq[KEYQ], nkeyq;
+static void addkey(int k) { if (nkeyq < KEYQ) keyq[nkeyq++] = k; }
 static void watchkeys(void) {
     int k;
-    while ((k = rawkey())) { if (k == K_CTRL + 'c') stopkey = 1; else if (nkeyq < 16) keyq[nkeyq++] = k; }
+    while ((k = rawkey())) { if (k == K_CTRL + 'c') stopkey = 1; else addkey(k); }
 }
 static int pollkey(void) {
     if (!nkeyq) return rawkey();
@@ -77,4 +86,6 @@ static int pollkey(void) {
     for (int i = 0; i < nkeyq; i++) keyq[i] = keyq[i + 1];
     return k;
 }
-static int getkey(void) { int k; while (!(k = pollkey())) ; return k; }
+static void pointer_tick(void);             /* drivers/pointer.c */
+static void pointer_hide(void);
+static int getkey(void) { int k; while (!(k = pollkey())) pointer_tick(); pointer_hide(); return k; }

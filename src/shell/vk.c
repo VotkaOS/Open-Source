@@ -7,19 +7,21 @@
  *   API 1: max 4 KB, loaded at 0x200000, 64 KB of memory.
  *   API 2: max 64 KB, loaded at 0x700000, 768 KB of memory. A file holds 4 KB, so it is kept as
  *          /lib/NAME.vkl, /lib/NAME.v1, /lib/NAME.v2 ...
+ *   API 3: like 2, but max 128 KB, high resolution video, all the free memory, mouse wheel.
  * Downloads use VotkaOS's own network stack (net/): network card, DHCP, DNS, TCP and HTTP.
  * The list of approved plugins is the table in the README.md of github.com/VotkaOS/libs.
  */
-#define VK_OSVER   ((0u << 16) | (7u << 8) | 0u)          /* 0.7.0 */
+#define VK_OSVER   ((0u << 16) | (8u << 8) | 0u)          /* 0.8.0 */
 #define VK_LIBS    "https://raw.githubusercontent.com/VotkaOS/libs/main/"
 #define VKL_MAGIC  0x314C4B56u                              /* "VKL1" */
-#define VKL_API    2u                                       /* newest; API 1 plugins still work */
+#define VKL_API    3u                                       /* newest; older plugins still work */
 #define VKL_BASE   0x200000u
 #define VKL_MEM    0x10000u                                 /* image + bss must fit here */
 #define VKL_MAX    DATAN                                    /* an API 1 plugin lives in one file */
 #define VKL2_BASE  0x700000u                                /* after SCMEM (script.c) */
 #define VKL2_MEM   0xC0000u
 #define VKL2_MAX   65536
+#define VKL3_MAX   131072
 #define IDX_MAX    16384
 
 struct vkl_header {
@@ -36,6 +38,8 @@ struct vkl_header {
 struct vk_time { int year, mon, day, h, m, s; };
 struct vk_file { char name[32]; int size, isdir, mode; struct vk_time time; };
 struct vk_mouse { int x, y, buttons; };
+struct vk_video { int w, h, pitch; u32 *pixels; };
+struct vk_pointer { int dx, dy, wheel, buttons; };
 
 /* what a plugin may call; keep in sync with SDK-Libs/include/vkl.h */
 struct vk_api {
@@ -80,6 +84,11 @@ struct vk_api {
     const u8 *(*font)(void);
     int  (*mouse)(struct vk_mouse *out);
     void (*beep)(int hz, int ms);
+    /* ---- since API 3 ---- */
+    int  (*video)(struct vk_video *v);
+    void *(*memory)(int *size);
+    int  (*pointer)(struct vk_pointer *p);
+    int  (*sysmouse)(int on, int speed);
 };
 
 static const struct vk_api vkapi;                           /* shell/api.c */
@@ -236,7 +245,7 @@ static const char *vkl_check(const u8 *d, int n) {
     u32 base = h->api == 1 ? VKL_BASE : VKL2_BASE;
     if (h->api > 1) {                                       /* n may be just the first part */
         u32 size = h->end - base;
-        if (h->end < base || size > VKL2_MAX || (int)size < n || (n < DATAN && (int)size != n)) return "damaged plugin (wrong size)";
+        if (h->end < base || size > (h->api > 2 ? VKL3_MAX : VKL2_MAX) || (int)size < n || (n < DATAN && (int)size != n)) return "damaged plugin (wrong size)";
         n = size;
     } else if (n > VKL_MAX) return "plugin is too big";
     if (h->entry < base + sizeof *h || h->entry >= base + n) return "bad entry point";
@@ -261,7 +270,7 @@ static void part_path(char *p, const char *name, int k) {
     char n[8] = ".v"; port_str(n + 2, k); scat(p, n, 40);
 }
 static void drop_parts(const char *name, int from) {
-    for (int k = from; k < VKL2_MAX / DATAN; k++) { char p[40]; part_path(p, name, k); int f = resolve(p); if (f >= 0 && !fs[f].dir) fs[f].used = 0; }
+    for (int k = from; k < VKL3_MAX / DATAN; k++) { char p[40]; part_path(p, name, k); int f = resolve(p); if (f >= 0 && !fs[f].dir) fs[f].used = 0; }
 }
 /* API 2 plugins need 8 MB of memory; the BIOS keeps the size in the CMOS */
 static int big_memory(void) { return (cmos(0x31) << 8 | cmos(0x30)) >= (int)((VKL2_BASE + VKL2_MEM - 0x100000u) / 1024); }
@@ -269,7 +278,7 @@ static int big_memory(void) { return (cmos(0x31) << 8 | cmos(0x30)) >= (int)((VK
 static int save_parts(const char *name, const u8 *d, int n) {
     int need = (n + DATAN - 1) / DATAN, room = 0;
     for (int i = 1; i < MAXN; i++) room += !fs[i].used;
-    for (int k = 0; k < VKL2_MAX / DATAN; k++) { char p[40]; part_path(p, name, k); room += resolve(p) >= 0; }
+    for (int k = 0; k < VKL3_MAX / DATAN; k++) { char p[40]; part_path(p, name, k); room += resolve(p) >= 0; }
     if (room < need) return 0;
     drop_parts(name, 0);
     for (int k = 0; k < need; k++) {
@@ -382,7 +391,7 @@ static void vk_install(const char *name, const char *link, int force) {
     print("Downloading "); print(url); putc_('\n');
     int n = 0, big = big_memory();
     u8 *d = big ? (u8 *)VKL2_BASE : dl;                     /* the plugin area is free now */
-    const char *e = vk_fetch(url, d, big ? VKL2_MAX : VKL_MAX, &n);
+    const char *e = vk_fetch(url, d, big ? VKL3_MAX : VKL_MAX, &n);
     putc_('\n');
     if (e) { vk_err(name, e); return; }
     e = vkl_check(d, n);

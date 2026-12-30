@@ -5,7 +5,7 @@
 **A tiny operating system built from scratch in C and x86 assembly.**<br>
 Own bootloader · own shell · no GRUB · no Linux underneath
 
-![Version](https://img.shields.io/badge/version-0.7.0-brightgreen)
+![Version](https://img.shields.io/badge/version-0.8.0-brightgreen)
 ![Arch](https://img.shields.io/badge/arch-i386%20(BIOS)-blue)
 ![Language](https://img.shields.io/badge/language-C%20%2B%20ASM-orange)
 [![License](https://img.shields.io/badge/license-GPL--3.0-lightgrey)](LICENSE)
@@ -14,12 +14,22 @@ Own bootloader · own shell · no GRUB · no Linux underneath
 
 </div>
 
-## What’s new in VotkaOS 0.7.0
+## What’s new in VotkaOS 0.8.0
+
+- **Graphical web browser:** `vk install firefox` now opens pages with colors, fonts, layout and pictures in 1024x768, also in Persian. It is a plugin from [libs](https://github.com/VotkaOS/libs#firefox), not Mozilla's browser.
+- **Mouse in the shell:** `vk install mouse`, then `mouse on`: drag to copy, right click to paste, wheel to scroll. See [mouse](https://github.com/VotkaOS/libs#mouse).
+- **Plugin API 3:** true color video (QEMU, VirtualBox, VMware), all the free memory, mouse wheel, plugins up to 128 KB. Older plugins still work. See [SDK-Libs](https://github.com/VotkaOS/SDK-Libs).
+
+<details>
+<summary>Earlier: VotkaOS 0.7.0</summary>
+
 
 - **Web browser:** `vk install firefox` gives you a text browser with tabs, forms, cookies, history and session restore. It is a plugin from [libs](https://github.com/VotkaOS/libs#firefox), not Mozilla's browser.
 - **Bigger, stronger plugins (API 2):** internet, folders, shell commands, 256-color graphics, mouse and sound, up to 64 KB of code. Old plugins still work. See [SDK-Libs](https://github.com/VotkaOS/SDK-Libs).
 - **Scripts:** `.sh`, Windows `.bat` and VotkaOS's own `.vk` language. See [SCRIPTS.md](SCRIPTS.md).
 - **More HTTPS sites:** servers with ECDSA certificates (GitHub, Wikipedia and many others) now work, and answers may be 256 KB instead of 36 KB.
+
+</details>
 
 <details>
 <summary>Earlier: VotkaOS 0.6.1</summary>
@@ -220,7 +230,7 @@ Boot the new `votkaos.img` or `votkaos.iso` with your existing hard disk attache
 ## Limitations
 
 - Only IDE/ATA disks (primary master) are supported: no AHCI, NVMe or USB.
-- Up to 128 files and folders, 4 KB per file. A library (`.vkl`) can be 64 KB; it is stored in 4 KB parts and needs 8 MB of memory (API 1 libraries: 4 KB).
+- Up to 128 files and folders, 4 KB per file. A library (`.vkl`) can be 128 KB; it is stored in 4 KB parts and needs 8 MB of memory (API 1 libraries: 4 KB).
 - Network: IPv4 only, one TCP connection at a time, Intel e1000 and Realtek RTL8139 cards (no Wi-Fi). HTTPS is TLS 1.2 only and the server certificate is not verified yet, so someone who sits between VotkaOS and the server could change a plugin: use a network you trust.
 - The password only protects login. Files are not encrypted.
 - No automatic daylight saving time.

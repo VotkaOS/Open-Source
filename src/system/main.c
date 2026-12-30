@@ -61,7 +61,8 @@ void kmain(void) {
     cwd = oldcwd = resolve("~");
     if (cwd < 0) cwd = oldcwd = 0;
     boot_sec = daysec();
-    print("\nVotkaOS 0.7.0. Welcome "); print(cfg.user); print("! Type 'help'.\nGames: snake, chess\n\n");
+    { int m = resolve("/etc/mouse"); if (m >= 0 && !fs[m].dir) mouse_setup(fs[m].data); }
+    print("\nVotkaOS 0.8.0. Welcome "); print(cfg.user); print("! Type 'help'.\nGames: snake, chess\n\n");
     char line[256];
     for (;;) { readline(line); stopkey = 0; run(line); sync_(); }
 }

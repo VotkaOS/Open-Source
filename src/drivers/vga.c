@@ -25,13 +25,13 @@ static void fontio(int save) {                     /* the text font lives in pla
 static void gfx_on(void) {
     static const u8 pal[][3] = { {0,0,0}, {60,53,40}, {39,27,17}, {20,50,63}, {45,52,18}, {12,35,12}, {52,50,24},
         {63,62,57}, {13,12,14}, {18,12,8}, {48,46,44}, {7,8,13}, {62,62,62}, {63,50,14}, {58,12,10}, {30,32,40} };
-    fontio(1);
+    fontio(1); in_gfx = 1;
     outb(0x3C7, 0); for (int i = 0; i < 768; i++) dac[i] = inb(0x3C9);
     setmode(mode13);
     outb(0x3C8, 0); for (int i = 0; i < 48; i++) outb(0x3C9, pal[i / 3][i % 3]);
 }
 static void gfx_off(void) {
-    setmode(mode3); fontio(0);
+    setmode(mode3); fontio(0); in_gfx = 0;
     outb(0x3C8, 0); for (int i = 0; i < 768; i++) outb(0x3C9, dac[i]);
 }
 static void dot(int x, int y, u8 c) { if (x >= 0 && x < 320 && y >= 0 && y < 200) back[y * 320 + x] = c; }
