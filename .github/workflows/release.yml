@@ -1,0 +1,49 @@
+name: release
+# Push a tag like v0.8.0 to publish a release. The text comes from .github/releases/v0.8.0.md.
+# Every version that has a text and a tag but no release yet is built, started once in QEMU and published, oldest first.
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+concurrency: release
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # SHA-256 repository: see the note in VotkaOS/libs/.github/workflows/check.yml
+      - name: Get the code
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/$GH_REPO"
+          git fetch -q origin "+refs/tags/*:refs/tags/*"
+          git checkout -q --detach "$GITHUB_REF_NAME"
+          cp -r .github/releases "$RUNNER_TEMP/notes"
+      - run: pip install ziglang==0.15.2 && sudo apt-get update -q && sudo apt-get install -y -q qemu-system-x86
+      - name: Build, test and publish
+        run: |
+          set -e
+          ZIG="python3 -m ziglang"; T="-target x86-freestanding-none -mcpu=i386"; L="-nostdlib -static -Wl,--build-id=none"
+          for notes in $(ls "$RUNNER_TEMP"/notes/v*.md | sort -V); do
+            v=$(basename "$notes" .md)
+            git rev-parse -q --verify "refs/tags/$v" > /dev/null || { echo "$v: no tag, skipped"; continue; }
+            if gh release view "$v" > /dev/null 2>&1; then echo "$v: already published"; continue; fi
+            git checkout -q -f --detach "$v"; git clean -q -fdx
+            cd src
+            $ZIG cc $T -c boot.s -o boot.o
+            $ZIG cc $T $L -T boot.ld boot.o -o boot.elf
+            $ZIG cc $T -c entry.s -o entry.o
+            $ZIG cc $T -ffreestanding -fno-builtin -fno-pic -fno-stack-protector -fno-sanitize=undefined -fno-vectorize -fno-slp-vectorize -O2 -c kernel.c -o kernel.o
+            $ZIG cc $T $L -T linker.ld entry.o kernel.o -o kernel.elf
+            $ZIG run mkimage.c -lc
+            for boot in "-drive format=raw,file=votkaos.img,if=floppy -boot a" "-cdrom votkaos.iso -boot d"; do
+              rm -f screen.bin
+              (sleep 20; echo "pmemsave 0xb8000 4000 screen.bin"; sleep 1; echo quit) | qemu-system-i386 -display none -monitor stdio $boot -nic none > /dev/null
+              python3 -c "d=open('screen.bin','rb').read()[::2].decode('latin1'); assert 'VotkaOS setup' in d, d"
+            done
+            gh release create "$v" votkaos.img votkaos.iso --verify-tag --title "$v" --notes-file "$notes"
+            cd ..
+          done
